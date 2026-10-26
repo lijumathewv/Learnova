@@ -125,6 +125,11 @@ enum AuditAction {
   LOGIN_SUCCEEDED
   LOGIN_FAILED
   LOGOUT_SUCCEEDED
+  /// Added in Phase 4.2.3: a refresh token was rotated successfully.
+  SESSION_REFRESHED
+  /// Added in Phase 4.2.3: a consumed refresh token was replayed outside the
+  /// rotation grace window, so the session chain was revoked.
+  REFRESH_TOKEN_REUSE_DETECTED
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
   SESSION_REVOKED
@@ -386,6 +391,11 @@ model AuthSession {
 
 /// Rotating refresh token chain. Only the SHA-256 hex digest is stored; a
 /// consumed token points at its replacement so replay can be detected.
+///
+/// Two invariants make rotation safe under concurrency (Phase 4.2.3):
+/// a partial unique index allows at most one unconsumed, unrevoked token per
+/// session, and a trigger rejects a token that expires after its session.
+/// `replacedByTokenId` is unique, so a token can only ever have one successor.
 model SessionRefreshToken {
   id                String    @id @default(uuid()) @db.Uuid
   sessionId         String    @db.Uuid

@@ -43,14 +43,20 @@ export interface AuditConfig {
   ipHashSecret: string | null;
 }
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
 /** OWASP's Argon2id minimum: 19 MiB memory, 2 iterations, 1 lane. */
 export const ARGON2_MIN_MEMORY_KIB = 19_456;
 export const ARGON2_MIN_TIME_COST = 2;
 export const MIN_HASH_SECRET_LENGTH = 16;
 
-function readInteger(
+/**
+ * Reads a bounded whole number from the environment.
+ *
+ * Exported for the Phase 4.2.3 authentication configuration, which validates its
+ * own values with the same "reject, never clamp" rule.
+ */
+export function readInteger(
   env: Env,
   name: string,
   fallback: number,

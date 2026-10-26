@@ -15,7 +15,55 @@ test("application root wires Prisma, health, registration and the error filter",
 
   assert.match(source, /imports: \[PrismaModule, HealthModule, AuthModule\]/);
   assert.match(source, /provide: APP_FILTER, useClass: ApiErrorFilter/);
+  // Phase 4.2.3: every unsafe request passes the Origin allowlist and, when it is
+  // cookie-authenticated, the CSRF double submit.
+  assert.match(source, /provide: APP_GUARD, useClass: CsrfOriginGuard/);
   assert.match(source, /apply\(RequestContextMiddleware\)\.forRoutes\("\*"\)/);
+});
+
+test("authentication controller exposes the Phase 4.2.3 routes", () => {
+  const source = read("../src/auth/auth.controller.ts");
+
+  assert.match(source, /@Controller\("auth"\)/);
+
+  for (const route of ["login", "refresh", "logout", "logout-all"]) {
+    assert.match(source, new RegExp(`@Post\\("${route}"\\)`));
+  }
+
+  assert.match(source, /@Get\("me"\)/);
+
+  // /me, /logout and /logout-all require a verified session.
+  for (const handler of ["me", "signOut", "signOutEverywhere"]) {
+    assert.match(source, new RegExp(`${handler}\\(`));
+  }
+
+  assert.equal(
+    (source.match(/@UseGuards\(AccessTokenGuard\)/g) ?? []).length,
+    3,
+  );
+});
+
+test("browser authentication never puts tokens in a response body", () => {
+  const controller = read("../src/auth/auth.controller.ts");
+
+  // Web sessions are cookie-only; `tokens` exists for MOBILE responses and is
+  // produced by the services, never by the controller.
+  assert.doesNotMatch(controller, /localStorage|sessionStorage|document\.cookie/);
+  assert.doesNotMatch(controller, /refreshToken:/);
+
+  const login = read("../src/auth/login.service.ts");
+
+  // Tokens are only attached to the body for MOBILE clients.
+  assert.match(login, /clientType === "MOBILE"/);
+});
+
+test("the auth guard resolves roles from the database, not from a token", () => {
+  const guard = read("../src/auth/access-token.guard.ts");
+
+  assert.match(guard, /session\.user\.roles/);
+  assert.doesNotMatch(guard, /claims\.roles/);
+  // The session row is always consulted, so revocation is immediate.
+  assert.match(guard, /loadSessionForAuthentication/);
 });
 
 test("registration controller exposes the three role-scoped routes", () => {

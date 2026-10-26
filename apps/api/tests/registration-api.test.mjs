@@ -99,6 +99,11 @@ async function startApi({ points }) {
       DATABASE_URL: TEST_DATABASE_URL,
       REGISTRATION_RATE_LIMIT_STORE: "memory",
       REGISTRATION_RATE_LIMIT_POINTS: String(points),
+      // Phase 4.2.3 added required authentication configuration; the API now
+      // refuses to start without a signing secret, so registration tests supply
+      // one too. The throttle store stays in-process for speed.
+      AUTH_ACCESS_TOKEN_SECRET: "registration-integration-test-secret-value",
+      AUTH_RATE_LIMIT_STORE: "memory",
       AUDIT_IP_HASH_SECRET: "registration-integration-test-secret",
       TRUST_PROXY_HOPS: "0",
     },

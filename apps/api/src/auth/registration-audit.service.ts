@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { PublicRegistrationRole } from "@learnpassport/contracts";
 import { resolveAuditConfig, type AuditConfig } from "../common/app-config";
+import { sanitizeAuditMetadata } from "../common/audit-metadata";
 import { hashIpAddress } from "../common/request-context";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -31,80 +32,18 @@ export interface RegistrationAuditEvent {
  * future caller cannot accidentally write an email address, a password, a
  * token or a free-form message into the audit trail.
  */
-const ALLOWED_METADATA_KEYS = new Set([
+const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "role",
   "reason",
   "routeId",
   "throttleScope",
   "fields",
-  "idempotencyReplay",
   "accountStatus",
   "termsAccepted",
   "guardianConsentAcknowledged",
   "subjectCount",
 ]);
 
-const MAX_FIELD_NAMES = 10;
-const SAFE_VALUE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
-
-/**
- * Filters free-form metadata down to allowlisted, bounded scalars.
- *
- * Arrays are only accepted for `fields` (the names of rejected request fields)
- * and are truncated to ten entries.
- */
-export function sanitizeAuditMetadata(
-  input: Record<string, unknown> | undefined,
-): Record<string, string | number | boolean | string[]> | undefined {
-  if (!input) {
-    return undefined;
-  }
-
-  const output: Record<string, string | number | boolean | string[]> = {};
-
-  for (const [key, value] of Object.entries(input)) {
-    if (!ALLOWED_METADATA_KEYS.has(key) || value === undefined || value === null) {
-      continue;
-    }
-
-    if (typeof value === "string") {
-      if (SAFE_VALUE_PATTERN.test(value)) {
-        output[key] = value;
-      }
-
-      continue;
-    }
-
-    if (typeof value === "boolean") {
-      output[key] = value;
-
-      continue;
-    }
-
-    if (typeof value === "number") {
-      if (Number.isFinite(value) && Math.abs(value) <= 1_000_000_000) {
-        output[key] = value;
-      }
-
-      continue;
-    }
-
-    if (Array.isArray(value) && key === "fields") {
-      const fields = value
-        .filter(
-          (entry): entry is string =>
-            typeof entry === "string" && SAFE_VALUE_PATTERN.test(entry),
-        )
-        .slice(0, MAX_FIELD_NAMES);
-
-      if (fields.length > 0) {
-        output[key] = fields;
-      }
-    }
-  }
-
-  return Object.keys(output).length > 0 ? output : undefined;
-}
 
 /**
  * Append-only registration audit trail.
@@ -157,13 +96,16 @@ export class RegistrationAuditService {
     event: RegistrationAuditEvent,
   ): Prisma.AuditEventUncheckedCreateInput {
     const subjectUserId = event.subjectUserId ?? null;
-    const metadata = sanitizeAuditMetadata({
-      ...event.metadata,
-      role: event.role,
-      ...(event.reason ? { reason: event.reason } : {}),
-      ...(event.routeId ? { routeId: event.routeId } : {}),
-      ...(event.throttleScope ? { throttleScope: event.throttleScope } : {}),
-    });
+    const metadata = sanitizeAuditMetadata(
+      {
+        ...event.metadata,
+        role: event.role,
+        ...(event.reason ? { reason: event.reason } : {}),
+        ...(event.routeId ? { routeId: event.routeId } : {}),
+        ...(event.throttleScope ? { throttleScope: event.throttleScope } : {}),
+      },
+      ALLOWED_METADATA_KEYS,
+    );
 
     return {
       action: event.action,

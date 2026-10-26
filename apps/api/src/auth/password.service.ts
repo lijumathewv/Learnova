@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Algorithm, hash as argon2Hash, verify as argon2Verify } from "@node-rs/argon2";
+import { randomBytes } from "node:crypto";
 import {
   resolvePasswordHashConfig,
   type PasswordHashConfig,
@@ -67,5 +68,34 @@ export class PasswordService {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Performs a throwaway verification so an unknown address costs the same as a
+   * known one.
+   *
+   * Without this, a request for an address that does not exist would return
+   * before any hashing work and be measurably faster, which is enough to build
+   * an account-enumeration oracle. The dummy hash is generated once per process
+   * from a random value and its result is never inspected.
+   */
+  async verifyAgainstDummy(password: string): Promise<void> {
+    this.dummyHash ??= this.createDummyHash();
+
+    const hash = await this.dummyHash;
+
+    await this.verifyPassword(hash, password);
+  }
+
+  private dummyHash: Promise<string> | null = null;
+
+  private async createDummyHash(): Promise<string> {
+    return argon2Hash(randomBytes(32).toString("base64url"), {
+      algorithm: Algorithm.Argon2id,
+      memoryCost: this.config.memoryCost,
+      timeCost: this.config.timeCost,
+      parallelism: this.config.parallelism,
+      outputLen: this.config.outputLength,
+    });
   }
 }

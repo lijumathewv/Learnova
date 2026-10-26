@@ -168,6 +168,92 @@ Risks / follow-ups:
 - The audit IP digest is only a keyed HMAC when `AUDIT_IP_HASH_SECRET` is set; without it IPv4 addresses are brute-forceable from the digest.
 Next task: implement sign-in/session (`POST /api/v1/auth/login`, refresh rotation, logout) once the token TTL, cookie and CSRF decisions are approved, then wire the existing `apps/web` auth pages to these endpoints and replace their "Development preview" notices.
 
+## PH4-02-04: Secure login, sessions, refresh rotation and logout (Phase 4.2.3)
+
+Status: implemented and verified locally (typecheck, lint, unit + database-backed integration tests over real HTTP, production build, migration deploy). **Uncommitted**: the slice is in the `feat/phase-4-2-3-auth-sessions` working tree, branched from the Phase 4.2.2 head (`8ecb8ed`). Nothing was committed, pushed or merged; both PRs still need authorisation.
+
+Scope:
+- `POST /api/v1/auth/login` with Argon2id verification, generic credential errors, a dummy-verification path for unknown addresses, and account-state gates (`EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`, `ACCOUNT_DISABLED`) that are only reachable after a correct password.
+- `POST /api/v1/auth/refresh` with atomic rotation: session row locked with `SELECT ... FOR UPDATE`, conditional token consumption, successor insertion + `replacedByTokenId` link, `lastActivityAt` touch and `SESSION_REFRESHED` audit in one transaction.
+- `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` (current device, or every device via the contract's `allDevices`) and `POST /api/v1/auth/logout-all`.
+- Access tokens: JWT `HS256` signed with `node:crypto`, 15 min TTL, minimal claims (`sub`/`sid`/`jti`/`iss`/`aud`/`iat`/`exp`/`typ`/`v`), key rotation through `AUTH_ACCESS_TOKEN_KEY_ID` + `AUTH_ACCESS_TOKEN_PREVIOUS_KEYS`, and a reusable `AccessTokenGuard` that validates the backing session row on every request.
+- Refresh tokens: 32 random bytes, SHA-256 digest only, 7 day TTL never exceeding the 30 day absolute session, replay detection that revokes the session chain outside a configurable concurrent-retry grace window.
+- Browser transport: `HttpOnly` `lp_access`/`lp_refresh` cookies (narrow paths, host-only, `Secure` in production, `SameSite=Lax`), a readable `lp_csrf` double-submit cookie, and an explicit origin allowlist for CORS with credentials.
+- Mobile transport: `clientType: "MOBILE"` returns `MobileTokenPair` in the body and sets no cookie; `Authorization: Bearer` for protected routes; no client secret.
+- Redis-backed login/refresh throttling (IP, account, token-digest buckets) that fails closed with `503` + `Retry-After`; global `CsrfOriginGuard`; audit events for login success/failure, refresh, reuse detection, session revocation and logout.
+- Additive migration: two `AuditAction` values (`SESSION_REFRESHED`, `REFRESH_TOKEN_REUSE_DETECTED`), a partial unique index (at most one valid refresh token per session) and a trigger (a refresh token may not outlive its session).
+
+Out of scope (unchanged by design): email-verification delivery and token consumption (4.2.4), password reset, session listing/revocation handlers (`auth.sessions.*` remain contract-only), per-route RBAC (4.2.5), guardian links/consent, payments, refunds, pricing, and any web/mobile UI wiring. No policy was invented: throttle thresholds are provisional configuration and the open items are listed in `docs/Phase4/AUTH_SESSIONS.md` §13.
+
+Files added/changed:
+- `packages/contracts/src/cookies.ts` (new: cookie names, paths, CSRF header, safe-method helpers), `packages/contracts/src/routes.ts` (`auth.logout-all` entry, 14 routes), `packages/contracts/src/index.ts`, `packages/contracts/tests/vocabulary.test.mjs`.
+- `packages/db/prisma/schema.prisma` (two `AuditAction` values, refresh-token invariant notes), `packages/db/prisma/migrations/20261027120000_phase4_2_3_auth_sessions/migration.sql` (new), `packages/db/tests/identity-refresh-lifecycle.test.mjs` (new), `packages/db/tests/identity-sessions.test.mjs` (rotation order, session lifetime).
+- `apps/api/src/common/` — `auth-config.ts` (new), `audit-metadata.ts` (new), `cookies.ts` (new), `csrf.ts` (new), `throttle.ts` (new), `api-errors.ts`, `app-config.ts`, `app-config` exports for the shared integer reader.
+- `apps/api/src/auth/` — `access-token.ts`, `refresh-token.ts`, `session-lifetime.ts`, `authenticated-request.ts`, `current-auth.decorator.ts`, `auth-config.service.ts`, `auth-audit.service.ts`, `auth-rate-limit.service.ts`, `auth-cookie.service.ts`, `auth-user.service.ts`, `session-repository.service.ts`, `login.service.ts`, `refresh.service.ts`, `logout.service.ts`, `access-token.guard.ts`, `csrf-origin.guard.ts`, `auth.controller.ts` (all new); `auth.module.ts`, `password.service.ts` (dummy verification), `registration-audit.service.ts` (shared sanitizer, unused `idempotencyReplay` key removed), `registration-rate-limit.service.ts` (shared throttle helpers).
+- `apps/api/src/main.ts` (CORS allowlist + credentials), `apps/api/src/module.ts` (global `APP_GUARD`), `apps/api/package.json` (`test` runs with `--import tsx` so tests can import multi-module TypeScript).
+- `apps/api/tests/auth-config.test.mjs`, `apps/api/tests/auth-tokens.test.mjs`, `apps/api/tests/auth-api.test.mjs` (new), `apps/api/tests/foundation.test.mjs` (auth wiring assertions), `apps/api/tests/registration-api.test.mjs` (supplies the now-required auth configuration).
+- `docs/Phase4/AUTH_SESSIONS.md` (new), `docs/Phase4/IDENTITY_ARCHITECTURE.md` (§6.1 implemented values, §14 items 1/2/7 marked decided), `.env.example` (auth section), `TASK_STATUS.md`.
+
+Database migration:
+- `20261027120000_phase4_2_3_auth_sessions` (additive only): `ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS` for `SESSION_REFRESHED` and `REFRESH_TOKEN_REUSE_DETECTED`; `CREATE UNIQUE INDEX "SessionRefreshToken_one_active_per_session_key" ... WHERE "consumedAt" IS NULL AND "revokedAt" IS NULL`; `enforce_refresh_token_within_session()` trigger on insert/update of `expiresAt`/`sessionId`. No table is rewritten, no row is updated and no existing record is dropped. Applying it to the local development copy of the migration chain required no reset.
+
+New API endpoints (all mounted under the existing `/api/v1` prefix, paths identical to `AUTH_ROUTES`):
+- `POST /api/v1/auth/login` → `200 LoginResponse`
+- `POST /api/v1/auth/refresh` → `200 RefreshResponse`
+- `GET /api/v1/auth/me` → `200 UserResponse`
+- `POST /api/v1/auth/logout` → `200 LogoutResponse`
+- `POST /api/v1/auth/logout-all` → `200 LogoutResponse`
+
+Environment variables added (documented in `docs/Phase4/AUTH_SESSIONS.md` §10 and `.env.example`): `AUTH_ACCESS_TOKEN_SECRET` (**required**), `AUTH_ACCESS_TOKEN_KEY_ID`, `AUTH_ACCESS_TOKEN_PREVIOUS_KEYS`, `AUTH_ACCESS_TOKEN_ISSUER`, `AUTH_ACCESS_TOKEN_AUDIENCE`, `AUTH_ACCESS_TOKEN_TTL_SECONDS`, `AUTH_REFRESH_TOKEN_TTL_SECONDS`, `AUTH_SESSION_TTL_SECONDS`, `AUTH_REFRESH_REUSE_GRACE_SECONDS`, `AUTH_SESSION_ACTIVITY_TOUCH_SECONDS`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_COOKIE_DOMAIN`, `AUTH_ALLOWED_ORIGINS`, `AUTH_RATE_LIMIT_STORE`, `AUTH_RATE_LIMIT_PREFIX`, `AUTH_RATE_LIMIT_WINDOW_SECONDS`, `AUTH_RATE_LIMIT_TIMEOUT_MS`, `AUTH_LOGIN_POINTS`, `AUTH_LOGIN_IP_POINTS`, `AUTH_LOGIN_BLOCK_SECONDS`, `AUTH_REFRESH_POINTS`, `AUTH_REFRESH_IP_POINTS`, `AUTH_REFRESH_BLOCK_SECONDS`.
+
+Security controls implemented:
+- Generic `401 INVALID_CREDENTIALS` for unknown address and wrong password, with equalized Argon2id work; no session, token or cookie on any failure.
+- Account-state checks only after password verification; suspended/disabled/unverified accounts never receive a session.
+- Access tokens carry no personal data; `alg` is pinned to `HS256`; signature compared with `timingSafeEqual`; `iss`/`aud`/`typ`/`exp`/`iat` all validated; keys rotate without a database reset.
+- Every protected request re-reads the session row (status, expiry, credential version, account state) and loads roles from the database, not from the token.
+- Refresh tokens are opaque 256-bit values stored only as SHA-256 digests, rotated on every use, single-successor per session (application conditional update + partial unique index), never outliving the session (application `min()` + database trigger).
+- Replay outside the grace window revokes the session with `TOKEN_REUSE_DETECTED` and records `REFRESH_TOKEN_REUSE_DETECTED`; concurrent rotation answers `409` exactly once without logging the user out.
+- Cookies: `HttpOnly`, narrow paths, host-only by default, `Secure` in production, `SameSite=Lax`, explicit clearing on logout; refresh token never readable by JavaScript and never in a response body for `WEB`.
+- CSRF: global guard, exact `Origin` allowlist plus `x-csrf-token` double submit for cookie-authenticated unsafe requests; a body refresh token on the `WEB` transport is rejected so JavaScript cannot bypass it.
+- CORS: explicit allowlist, `credentials: true`, exact-origin echo, no wildcard, no reflection of unknown origins.
+- Throttling: four Redis buckets with digest-only keys; store outage fails closed with `503` + `Retry-After`; `memory` refused in production.
+- Audit: allowlisted metadata, pseudonymized IP, no passwords/tokens/digests/addresses; tests assert the absence.
+- Configuration: every auth setting validated at start-up; a missing/weak secret, a wildcard origin or a non-HTTPS production origin stops the process.
+
+Commands run (repo root, Windows PowerShell, 2026-10-26) and actual results:
+- `pnpm --filter @learnpassport/db db:generate` -> PASS (Prisma Client 6.19.3 regenerated after the schema change; run once, serially, no concurrent generation).
+- Disposable database `learnpassport_auth_tests` created on the local PostgreSQL 16 container (host port 5436); `DATABASE_URL=<that db> pnpm --filter @learnpassport/db db:deploy` -> PASS, 4 migrations applied including `20261027120000_phase4_2_3_auth_sessions`.
+- `DATABASE_URL=<that db> pnpm --filter @learnpassport/db db:status` -> PASS, "Database schema is up to date!".
+- `psql` checks on the same database: `_prisma_migrations` lists all four migrations; `pg_indexes` contains `SessionRefreshToken_one_active_per_session_key`; `pg_trigger` contains `SessionRefreshToken_within_session_check`.
+- `pnpm --filter @learnpassport/contracts build` -> PASS (exit 0).
+- `pnpm --filter @learnpassport/api typecheck` -> PASS (exit 0, no diagnostics).
+- `node --import tsx --test tests/auth-config.test.mjs tests/auth-tokens.test.mjs` -> PASS, 24 tests, 24 pass, 0 fail.
+- `$env:TEST_DATABASE_URL=<learnpassport_auth_tests>; $env:REQUIRE_DATABASE_TESTS=1; pnpm --filter @learnpassport/api test` -> PASS (exit 0). 83 tests, 83 pass, 0 fail, 0 skipped (~46 s). Includes the 26-case HTTP suite and the Redis-backed throttle suite (Redis reachable on 127.0.0.1:6379), plus the existing registration suite unchanged.
+- `pnpm --filter @learnpassport/api test` with no `TEST_DATABASE_URL` -> PASS (exit 0). 44 tests, 44 pass, 0 fail: the database suites self-skip instead of failing.
+- `$env:TEST_DATABASE_URL=<learnpassport_auth_tests>; $env:REQUIRE_DATABASE_TESTS=1; pnpm test` -> PASS (exit 0). `packages/contracts` 42 pass; `packages/db` 35 pass (0 skipped); `apps/web` 30 pass; `apps/api` 83 pass; 0 failures.
+- `pnpm typecheck` -> PASS (exit 0); 8 projects reported `Done` (`packages/db` has no typecheck script).
+- `pnpm lint` -> PASS (exit 0); `apps/web lint: Done`, 0 errors, 0 warnings (only project with a lint script).
+- `pnpm build` -> PASS (exit 0); `packages/contracts`, `apps/api` and `apps/web` (`Compiled successfully`) built; `apps/api/dist/main.js` emitted.
+- Manual smoke run of `tsx src/main.ts` on a spare port: `/api/v1/health` returns `{"status":"ok"}`, and the startup log confirms the five auth routes, the access/refresh cookie names and the 900 s / 2592000 s TTLs.
+
+Not verified / not run:
+- No production deployment, no HTTPS run (so `Secure` cookies were asserted through configuration and unit tests rather than over a real TLS connection).
+- No GitHub Actions run. Note the CI job sets `TEST_DATABASE_URL` + `REQUIRE_DATABASE_TESTS=1` for the whole job and applies migrations first, so `apps/api/tests/auth-api.test.mjs` will now execute there as well; the Redis suite skips when Redis is absent, and CI does not provide it.
+- `auth.sessions.list` / `auth.sessions.revoke` remain contract-only (not part of this phase).
+- Timings of unknown-address vs wrong-password responses were equalized by construction (dummy Argon2id verification) and asserted by behaviour, not measured statistically.
+
+Blockers: none functional. Commit, push and the PRs require explicit authorisation. The upstream decisions in `docs/Phase4/AUTH_SESSIONS.md` §13 (final throttle thresholds/lockout, device-bound refresh tokens, retention, `rememberMe` server-side effect, email provider, RBAC) are still open and are not depended on by this implementation.
+
+Risks / follow-ups:
+- The refresh-reuse grace window (10 s default) is a deliberate availability tradeoff; set `AUTH_REFRESH_REUSE_GRACE_SECONDS=0` to treat every replay as theft.
+- `AuthSession` and `SessionRefreshToken` rows are never purged; a retention job is required before this becomes a storage or privacy cost.
+- The CSRF token is stable for the cookie lifetime (regenerated at sign-in) so two tabs keep working; revisit if per-request rotation is required.
+- Without `AUDIT_IP_HASH_SECRET` the audit IP digest is an unkeyed SHA-256 and therefore brute-forceable over the IPv4 space.
+- Throttle thresholds are placeholders pending the product decision; they are configuration, so no code change is needed to move them.
+- The API test script now uses `--import tsx`; CI runs Node 22, which supports it, but this is the first time the suite depends on the loader.
+
+Next task: Phase 4.2.4 - email verification delivery and consumption (`auth.verify-email`, `auth.resend-verification`) using the existing `AuthToken` flow, then wiring `apps/web` auth pages to `login`/`refresh`/`me`/`logout`. Do not start 4.2.5 (RBAC) or 4.2.6 automatically.
+
 ## Agent handoff template
 
 Task ID | Branch | Files changed | Commands run/results | Risks | Blocked decisions | Next step

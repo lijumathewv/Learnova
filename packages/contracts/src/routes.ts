@@ -1,10 +1,12 @@
 /**
  * Versioned authentication route registry.
  *
- * Phase 4.2.1 publishes contracts and documentation only. No `/auth` controller
- * is wired into `apps/api` yet, so nothing here can create accounts or issue
- * sessions. The single source of truth for paths, access levels and idempotency
+ * The single source of truth for paths, access levels and idempotency
  * expectations lives in this file and is asserted by the contract tests.
+ *
+ * Implemented so far: the three public registration routes (Phase 4.2.2) and
+ * login/refresh/me/logout/logout-all (Phase 4.2.3). The remaining entries are
+ * still contracts only; no handler exists for them yet.
  */
 
 export type HttpMethod = "GET" | "POST" | "DELETE";
@@ -76,6 +78,17 @@ export const AUTH_ROUTES: readonly AuthRouteDefinition[] = Object.freeze([
     requestContract: "LogoutRequest",
     responseContract: "LogoutResponse",
     summary: "Revoke the current session, or every session when allDevices is true.",
+  },
+  {
+    id: "auth.logout-all",
+    method: "POST",
+    path: `${AUTH_API_PREFIX}/auth/logout-all`,
+    access: "AUTHENTICATED",
+    idempotency: "NONE",
+    requestContract: null,
+    responseContract: "LogoutResponse",
+    summary:
+      "Revoke every active session for the caller and invalidate their refresh tokens.",
   },
   {
     id: "auth.refresh",

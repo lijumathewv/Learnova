@@ -11,6 +11,11 @@ import {
 } from "../common/app-config";
 import { ApiException } from "../common/api-errors";
 import { digestForRateLimitKey } from "../common/request-context";
+import {
+  readRateLimiterRejection,
+  ThrottleStoreTimeoutError,
+  withTimeout,
+} from "../common/throttle";
 
 /** Route ids from `AUTH_ROUTES` that this service throttles. */
 export type RegistrationRouteId =
@@ -41,13 +46,6 @@ export interface ThrottleResult {
    * flood of blocked attempts cannot amplify into database writes.
    */
   quotaExhausted: boolean;
-}
-
-class ThrottleStoreTimeoutError extends Error {
-  constructor() {
-    super("Throttle store did not answer in time.");
-    this.name = "ThrottleStoreTimeoutError";
-  }
 }
 
 /**
@@ -192,51 +190,3 @@ export class RegistrationRateLimitService implements OnModuleDestroy {
   }
 }
 
-/**
- * Distinguishes "the bucket is blocked" (a `RateLimiterRes` rejection) from
- * "the store is broken". Structural check instead of `instanceof` so a
- * duplicated library instance cannot misclassify it.
- */
-function readRateLimiterRejection(
-  value: unknown,
-): { msBeforeNext: number } | null {
-  if (typeof value !== "object" || value === null) {
-    return null;
-  }
-
-  const candidate = value as {
-    msBeforeNext?: unknown;
-    remainingPoints?: unknown;
-  };
-
-  if (
-    typeof candidate.msBeforeNext !== "number" ||
-    typeof candidate.remainingPoints !== "number"
-  ) {
-    return null;
-  }
-
-  return { msBeforeNext: candidate.msBeforeNext };
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  // A late rejection after the timeout must not become an unhandled rejection.
-  promise.catch(() => undefined);
-
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new ThrottleStoreTimeoutError());
-    }, timeoutMs);
-
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
