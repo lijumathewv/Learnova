@@ -7,6 +7,7 @@ import {
   AUTH_REFRESH_COOKIE_NAME,
 } from "@learnpassport/contracts";
 import { AuthConfigService } from "./auth/auth-config.service";
+import { loadEnvironmentFile } from "./common/env-file";
 import { AppModule } from "./module";
 
 /**
@@ -20,11 +21,39 @@ import { AppModule } from "./module";
  * echoing whatever origin asked) would let any site read authenticated
  * responses, so an unknown origin receives no `Access-Control-Allow-Origin`
  * header and the browser blocks it.
+ *
+ * Configuration precedence: the process environment always wins. A local `.env`
+ * is read only to fill variables the process does not define, and only outside
+ * `NODE_ENV=production`/`test` (see `common/env-file.ts`).
  */
 async function bootstrap(): Promise<void> {
+  const bootstrapLogger = new Logger("Bootstrap");
+  const envFile = loadEnvironmentFile();
+
+  if (envFile) {
+    // Path and counts only: values may contain secrets. `appliedKeys` is empty
+    // when every variable the file defines was already set - Prisma Client reads
+    // `.env` at import time, so `DATABASE_URL` and friends normally arrive that
+    // way before this call.
+    bootstrapLogger.log(
+      envFile.appliedKeys.length > 0
+        ? `Loaded ${envFile.appliedKeys.length} variable(s) from ${envFile.path}`
+        : `Read ${envFile.path} (every variable it defines was already set)`,
+    );
+  }
+
   const app = await NestFactory.create(AppModule);
 
   app.setGlobalPrefix("api/v1");
+
+  // Express stamps every response with `X-Powered-By: Express`. Nothing consumes
+  // it and it only helps an attacker fingerprint the stack, so it is disabled
+  // before the first request. CORS, CSRF and the error envelope are unaffected.
+  const httpInstance = app.getHttpAdapter().getInstance() as {
+    disable?: (setting: string) => void;
+  };
+
+  httpInstance.disable?.("x-powered-by");
 
   // Resolved once here as well as in the providers: an invalid value must stop
   // the process before the first request, not during one.
@@ -77,8 +106,9 @@ async function bootstrap(): Promise<void> {
 
 bootstrap().catch((error: unknown) => {
   // Start-up failures include invalid configuration (weak Argon2id values, a
-  // missing REDIS_URL, a missing or weak AUTH_ACCESS_TOKEN_SECRET) that must stop
-  // the process rather than degrade silently.
+  // missing REDIS_URL, a missing or weak AUTH_ACCESS_TOKEN_SECRET, a missing
+  // production AUDIT_IP_HASH_SECRET) that must stop the process rather than
+  // degrade silently.
   console.error(error);
   process.exit(1);
 });

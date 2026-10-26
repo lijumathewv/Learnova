@@ -90,6 +90,14 @@ export async function cleanupIdentityTestData() {
       OR: [
         { actor: { is: { email: emailFilter } } },
         { subject: { is: { email: emailFilter } } },
+        // Some constraint tests write an audit row with no actor or subject (a
+        // null actor is exactly what they are checking), so the email filter
+        // cannot find them. They are identified by the request id the test sets.
+        { requestId: "req-identity-test" },
+        { requestId: { startsWith: "lifecycle-" } },
+        // The resource-pair test deletes its actor itself, which nulls
+        // `actorUserId` before this hook runs; the fixture resource identifies it.
+        { resourceType: "GuardianConsentRecord", resourceId: "consent-record-id" },
       ],
     },
   });

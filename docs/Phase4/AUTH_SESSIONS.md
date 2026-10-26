@@ -304,11 +304,24 @@ Optional, with their defaults:
 | `AUTH_REFRESH_IP_POINTS` | `60` | refreshes per client IP |
 | `AUTH_REFRESH_BLOCK_SECONDS` | `300` | block duration after exhaustion |
 | `REDIS_URL` | - | required when the store is `redis` |
-| `AUDIT_IP_HASH_SECRET` | unset | when set, audit IP digests are keyed HMACs |
+| `AUDIT_IP_HASH_SECRET` | unset outside production; **required** in production | at least 16 characters locally, at least 32 characters in production; when set, audit IP digests are keyed HMAC-SHA256 values |
 | `TRUST_PROXY_HOPS` | `0` | number of trusted proxies in front of the API |
 
 All values are read once at start-up. An invalid, missing or weakening value
 fails the process; nothing is clamped silently.
+
+### Where the values come from
+
+Phase 4.2.3.1 added explicit local loading (`apps/api/src/common/env-file.ts`),
+documented in `docs/Phase4/POST_MERGE_STABILIZATION.md` §4:
+
+1. Process environment (deployment, shell, CI) — always wins.
+2. `API_ENV_FILE` — optional explicit path; must exist.
+3. `<workspace root>/.env` — loaded automatically, but only when `NODE_ENV` is
+   neither `production` nor `test`.
+
+The startup log records the file path and the number of variables it supplied,
+never a value.
 
 
 ## 11. Local testing
@@ -321,6 +334,9 @@ pnpm.cmd --filter @learnpassport/db db:deploy
 
 $env:TEST_DATABASE_URL = $env:DATABASE_URL
 $env:REQUIRE_DATABASE_TESTS = "1"
+# Redis is required in CI; locally it turns a silent skip into a failure.
+$env:AUTH_TEST_REDIS_URL = "redis://localhost:6379"
+$env:REQUIRE_REDIS_TESTS = "1"
 pnpm.cmd --filter @learnpassport/api test
 ```
 
@@ -330,16 +346,23 @@ The suite in `apps/api/tests` boots the real application over HTTP:
 | --- | --- |
 | `auth-config.test.mjs` | secret/TTL/cookie/origin/throttle configuration and every refusal |
 | `auth-tokens.test.mjs` | JWT sign/verify, algorithm confusion, key rotation, expiry, refresh-token digests, cookie serialization, CSRF comparison, Origin parsing |
-| `auth-api.test.mjs` | the endpoints: login (web and mobile), unknown/suspended/disabled/unverified outcomes, `/me` serialization, refresh rotation, replay detection, concurrent refresh, expiry, logout, logout-all, CSRF, CORS, audit privacy, Redis throttling, Redis outage, start-up refusals |
+| `env-file.test.mjs` | local `.env` discovery, process-environment precedence, production/test refusal, explicit `API_ENV_FILE` |
+| `auth-api.test.mjs` | the endpoints: login (web and mobile), unknown/suspended/disabled/unverified outcomes, `/me` serialization, refresh rotation, replay detection, concurrent refresh, expiry, logout, logout-all, CSRF, CORS, audit privacy, Redis throttling, Redis outage, start-up refusals, the health probe and the absent `X-Powered-By` header |
 
 The tests use the in-process throttle store except in the Redis suite, which
 needs a reachable `REDIS_URL` (default `redis://127.0.0.1:6379`, override with
 `AUTH_TEST_REDIS_URL`) and cleans only its own key prefix. Without a Redis
-connection that one test skips and says so.
+connection that test skips and says so — unless `REQUIRE_REDIS_TESTS=1`, which
+makes it fail (CI sets this).
+
+Every suite deletes the accounts, audit rows and idempotency keys it created and
+then asserts that no fixture row is left, so repeated runs do not accumulate data
+in the disposable database.
 
 To use the API by hand:
 
 ```powershell
+# The root .env is loaded automatically; a shell variable still wins.
 $env:AUTH_ACCESS_TOKEN_SECRET = "a-local-development-secret-0123456789"
 pnpm.cmd dev:api
 # then POST /api/v1/auth/login with {"email": "...", "password": "..."}
@@ -365,9 +388,13 @@ pnpm.cmd dev:api
   cleanup job is still required (both tables already have the indexes for it).
 - The CSRF value is stable for the life of the cookie so two tabs keep working.
   It is regenerated at sign-in and is not tied to the session id.
-- Audit IP digests are a plain SHA-256 unless `AUDIT_IP_HASH_SECRET` is set, so
-  without that secret an IPv4 address can be brute-forced from the digest. The
-  address itself is never stored.
+- Audit IP digests are a keyed HMAC-SHA256 when `AUDIT_IP_HASH_SECRET` is set. The
+  address itself is never stored. Production requires the secret (at least 32
+  characters) and refuses to start without it; only local development may fall
+  back to an unkeyed SHA-256, which is brute-forceable over the IPv4 space.
+  Rotating the secret deliberately breaks correlation between rows written
+  before and after the rotation, so rotate it during a maintenance window and
+  record the cut-over time (see `docs/Phase4/POST_MERGE_STABILIZATION.md` §6).
 - No raw password, token or digest is logged. The audit `metadata` allowlist
   (`auth-audit.service.ts`) plus the `AuditEvent_redacted_metadata_check`
   constraint reject the usual secret keys, and the integration suite asserts

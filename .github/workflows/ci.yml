@@ -22,12 +22,30 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Disposable Redis 7 for the distributed authentication throttle.
+      #
+      # Without it `apps/api/tests/auth-api.test.mjs` used to skip its
+      # Redis-backed suite silently, so the only test that proves the shared
+      # throttle counters work never ran in CI. GitHub waits for the health check
+      # before the first step, which is what makes the suite mandatory.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       # `localhost` is required by the localhost-only guard in
       # packages/db/tests/helpers.mjs; a service published on the runner uses it.
       TEST_DATABASE_URL: postgresql://learnpassport:learnpassport_ci@localhost:5432/learnpassport_test?schema=public
       # Fail loudly instead of silently skipping the database suite.
       REQUIRE_DATABASE_TESTS: "1"
+      # Same rule for Redis: an unreachable store fails the job.
+      AUTH_TEST_REDIS_URL: redis://localhost:6379
+      REQUIRE_REDIS_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -49,6 +67,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://learnpassport:learnpassport_ci@localhost:5432/learnpassport_test?schema=public
       - run: pnpm typecheck
+      # `apps/api` and `apps/web` both expose a `lint` script, so the workspace
+      # filter lints both; a violation fails the job.
+      - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
 

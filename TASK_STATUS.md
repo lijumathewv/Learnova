@@ -40,7 +40,7 @@ Blocked decisions (need product owner): guardian-consent mechanics, teacher veri
 Next task: define the backend identity contract (registration, login, email verification, single-use reset token) with transactions, idempotency keys and audit trails, then wire these forms to it and replace the preview notices with real states.
 ## PH4-02-01: Backend identity architecture (schema, contracts, docs)
 Status: implemented and verified locally. **No `/auth` endpoint is wired into `apps/api`**, so no account, session, token or email flow can run yet.
-Branch: `feat/phase-4-2-1-identity-architecture` (working tree, not committed; commit/PR requires explicit authorization).
+Branch: `feat/phase-4-2-1-identity-architecture` -> **merged** into `main` as merge commit `18e6f8c` ("Merge pull request #1 from lijumathewv/feat/phase-4-2-1-identity-architecture"). See `PH4-02-05` for the post-merge state.
 Scope:
 - Prisma identity domain: `User`, `UserCredential`, `UserRole`, `StudentProfile`, `TeacherProfile` (+`TeacherSubject`/`TeacherClassLevel`/`TeacherLanguage`), `ParentProfile`, `Subject`, `GuardianStudentRelationship`, `GuardianConsentRecord`, `AuthSession`, `SessionRefreshToken`, `AuthToken`, `AuditEvent`, with matching enums and indexes.
 - One forward-only migration adding CHECK constraints, the `AuthToken_one_active_per_user_purpose_key` partial unique index and the `GuardianConsentRecord_student_match` trigger.
@@ -85,8 +85,8 @@ Blocked decisions (need product/legal approval; listed in `docs/Phase4/IDENTITY_
 Next task: implement the `/api/v1/auth` controllers on top of these contracts (registration, login, refresh with rotation, logout, verification, reset) with an Argon2id library, web cookie handling, mailer integration, rate limiting and audit writes; then wire the existing `apps/web` auth pages and replace their "Development preview" notices.
 
 ## PH4-02-02: Repair CI for `@learnpassport/db` Prisma integration tests
-Status: implemented and verified locally against a throwaway PostgreSQL 16 database. **Not yet verified on GitHub Actions** (workflow change is uncommitted).
-Branch: `feat/phase-4-2-1-identity-architecture` (working tree, not committed; commit/push requires explicit authorization).
+Status: implemented and verified locally against a throwaway PostgreSQL 16 database. **Still not verified on GitHub Actions**: the repository is private, `gh` is unavailable in this environment and the anonymous API answers 404, so no workflow conclusion has been read (see `PH4-02-05` §2).
+Branch: `feat/phase-4-2-1-identity-architecture` -> **merged** into `main`; the same workflow file shipped again through the Phase 4.2.3 merge (`ab1141d`).
 Scope:
 - Diagnose and fix the CI failure that reported 4 failing test files in `packages/db/tests` with exit code 1.
 - Provision a disposable PostgreSQL 16 database for CI, generate Prisma Client, apply migrations before tests, and stop CI from silently skipping the database suite.
@@ -124,7 +124,7 @@ Risks / follow-ups:
 Next task: unchanged from `PH4-02-01` — implement the `/api/v1/auth` controllers once token TTLs, cookie/CSRF strategy and the mail provider are approved.
 
 ## PH4-02-03: Production registration API (Phase 4.2.2)
-Status: implemented and verified locally (typecheck, static/unit tests, database-backed integration tests over real HTTP, production build). **Uncommitted**: the whole slice is in the `main` working tree; create `feat/phase-4-2-2-registration-api` and open one PR for it before merging.
+Status: implemented and verified locally (typecheck, static/unit tests, database-backed integration tests over real HTTP, production build). **Merged into `main`, but not through its own pull request**: commit `8ecb8ed` is an ancestor of `main` and PR #2 was superseded - the content reached `main` inside PR #3 (`ab1141d`). No `Merge pull request #2` commit exists, so PR #2 must not be reported as merged (see `PH4-02-05` §2).
 Scope:
 - `POST /api/v1/auth/register/{student,teacher,parent}` in `apps/api`, mounted from the existing `AUTH_ROUTES` contract, returning `201 RegistrationAcceptedResponse` and creating a `PENDING_VERIFICATION` account plus role profile.
 - Argon2id password hashing (`@node-rs/argon2`, OWASP floor enforced by configuration).
@@ -163,14 +163,14 @@ Not verified: no deployment, no live Redis-backed throttling run (the suite uses
 Blockers: none functional. Decisions still blocked upstream: rate-limit thresholds (provisional defaults), guardian-consent policy, teacher verification/approval workflow, verification-email provider and token TTLs, cookie/CSRF strategy for sign-in. All are listed in `docs/Phase4/REGISTRATION_API.md` §13.
 Risks / follow-ups:
 - `IdempotencyKey` rows are never deleted; a periodic cleanup job using the existing `expiresAt` index is required before retention becomes a storage cost.
-- CI does not run `apps/api/tests/registration-api.test.mjs` against a database yet (no service/env for it); adding it needs the same `db:deploy` step the `packages/db` job already has.
+- ~~CI does not run `apps/api/tests/registration-api.test.mjs` against a database yet~~ **Closed in `PH4-02-05`**: the CI job already sets `TEST_DATABASE_URL` + `REQUIRE_DATABASE_TESTS=1` before `pnpm test`, and now also starts a `redis:7-alpine` service with `REQUIRE_REDIS_TESTS=1`, so the whole `apps/api` suite (registration, login/sessions, Redis throttling) runs there. The conclusion of that workflow still needs an authenticated GitHub session to read.
 - Threshold values are placeholders; they are configuration so the decision can move them without code changes.
 - The audit IP digest is only a keyed HMAC when `AUDIT_IP_HASH_SECRET` is set; without it IPv4 addresses are brute-forceable from the digest.
 Next task: implement sign-in/session (`POST /api/v1/auth/login`, refresh rotation, logout) once the token TTL, cookie and CSRF decisions are approved, then wire the existing `apps/web` auth pages to these endpoints and replace their "Development preview" notices.
 
 ## PH4-02-04: Secure login, sessions, refresh rotation and logout (Phase 4.2.3)
 
-Status: implemented and verified locally (typecheck, lint, unit + database-backed integration tests over real HTTP, production build, migration deploy). **Uncommitted**: the slice is in the `feat/phase-4-2-3-auth-sessions` working tree, branched from the Phase 4.2.2 head (`8ecb8ed`). Nothing was committed, pushed or merged; both PRs still need authorisation.
+Status: implemented and verified locally (typecheck, lint, unit + database-backed integration tests over real HTTP, production build, migration deploy). **Merged**: `feat/phase-4-2-3-auth-sessions` (head `c5d8e28`, parent `8ecb8ed`) landed as merge commit `ab1141d` ("Merge pull request #3 from lijumathewv/feat/phase-4-2-3-auth-sessions"); `main` was at `1376c138` when the post-merge audit ran. The follow-up corrections are recorded in `PH4-02-05`.
 
 Scope:
 - `POST /api/v1/auth/login` with Argon2id verification, generic credential errors, a dummy-verification path for unknown addresses, and account-state gates (`EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`, `ACCOUNT_DISABLED`) that are only reachable after a correct password.
@@ -232,13 +232,13 @@ Commands run (repo root, Windows PowerShell, 2026-10-26) and actual results:
 - `pnpm --filter @learnpassport/api test` with no `TEST_DATABASE_URL` -> PASS (exit 0). 44 tests, 44 pass, 0 fail: the database suites self-skip instead of failing.
 - `$env:TEST_DATABASE_URL=<learnpassport_auth_tests>; $env:REQUIRE_DATABASE_TESTS=1; pnpm test` -> PASS (exit 0). `packages/contracts` 42 pass; `packages/db` 35 pass (0 skipped); `apps/web` 30 pass; `apps/api` 83 pass; 0 failures.
 - `pnpm typecheck` -> PASS (exit 0); 8 projects reported `Done` (`packages/db` has no typecheck script).
-- `pnpm lint` -> PASS (exit 0); `apps/web lint: Done`, 0 errors, 0 warnings (only project with a lint script).
+- `pnpm lint` -> PASS (exit 0); `apps/web lint: Done`, 0 errors, 0 warnings (at the time `apps/web` was the only project with a lint script; `PH4-02-05` adds one to `apps/api`).
 - `pnpm build` -> PASS (exit 0); `packages/contracts`, `apps/api` and `apps/web` (`Compiled successfully`) built; `apps/api/dist/main.js` emitted.
-- Manual smoke run of `tsx src/main.ts` on a spare port: `/api/v1/health` returns `{"status":"ok"}`, and the startup log confirms the five auth routes, the access/refresh cookie names and the 900 s / 2592000 s TTLs.
+- Manual smoke run of `tsx src/main.ts` on a spare port: `/api/v1/health` returns `{"status":"ok","service":"learnpassport-api"}` (the body carries the service name as well as the status), and the startup log confirms the five auth routes, the access/refresh cookie names and the 900 s / 2592000 s TTLs.
 
 Not verified / not run:
 - No production deployment, no HTTPS run (so `Secure` cookies were asserted through configuration and unit tests rather than over a real TLS connection).
-- No GitHub Actions run. Note the CI job sets `TEST_DATABASE_URL` + `REQUIRE_DATABASE_TESTS=1` for the whole job and applies migrations first, so `apps/api/tests/auth-api.test.mjs` will now execute there as well; the Redis suite skips when Redis is absent, and CI does not provide it.
+- No GitHub Actions run was read (private repository, no `gh` here). The CI job sets `TEST_DATABASE_URL` + `REQUIRE_DATABASE_TESTS=1` and applies migrations first, so `apps/api/tests/auth-api.test.mjs` executes there; at the time of this phase the Redis suite *skipped* when Redis was absent. `PH4-02-05` closes that hole in the workflow itself (Redis service + `REQUIRE_REDIS_TESTS=1`).
 - `auth.sessions.list` / `auth.sessions.revoke` remain contract-only (not part of this phase).
 - Timings of unknown-address vs wrong-password responses were equalized by construction (dummy Argon2id verification) and asserted by behaviour, not measured statistically.
 
@@ -254,6 +254,76 @@ Risks / follow-ups:
 
 Next task: Phase 4.2.4 - email verification delivery and consumption (`auth.verify-email`, `auth.resend-verification`) using the existing `AuthToken` flow, then wiring `apps/web` auth pages to `login`/`refresh`/`me`/`logout`. Do not start 4.2.5 (RBAC) or 4.2.6 automatically.
 
+## PH4-02-05: Post-merge stabilization of Phases 4.2.1-4.2.3 (Phase 4.2.3.1)
+
+Status: implemented and verified locally on `main`. **Working tree only** - nothing was committed, pushed, rebased or reset; the branch is still `main` @ `1376c138`. GitHub pull-request and Actions state is **NOT VERIFIED** (private repository, no `gh` in this environment, the anonymous API answers 404), so this entry claims no green pipeline.
+
+Branch: `main` (`1376c138`), no new branch. Work sits uncommitted in the working tree for review.
+
+Scope (one scoped stabilization task, no new product behaviour):
+- Provision Redis in CI and make both integration suites mandatory there (the Redis throttle suite silently skipped in CI).
+- Give `apps/api` an ESLint 9 configuration and a `lint` script so `pnpm lint` covers the backend (it previously linted `apps/web` only).
+- Make the documented local setup work: the API now reads the workspace-root `.env`.
+- Stop tracking generated artifacts (`tmp-build3.log`, `packages/contracts/.test-build/*.js`).
+- Remove the fixture rows the auth suite left behind and assert their absence afterwards.
+- Require a keyed `AUDIT_IP_HASH_SECRET` in production and drop the `X-Powered-By` header.
+
+Out of scope (unchanged by design): no endpoint, schema, migration, DTO, throttle threshold, pricing, consent, verification, refund or payout behaviour was changed. No policy value was invented. `auth.sessions.list`/`revoke` remain contract-only and `apps/web`/`apps/mobile` stay unwired.
+
+Root causes fixed (each reproduced before the change):
+1. `.github/workflows/ci.yml` started PostgreSQL but not Redis, and `apps/api/tests/auth-api.test.mjs` skipped the Redis suites when the store was unreachable - the only test proving the shared counters work never ran in CI.
+2. `apps/api` had no `lint` script, so `pnpm -r --if-present lint` reported success while linting one project.
+3. The API had no explicit environment-file step. The root `.env` was only read as a side effect of importing Prisma Client (Prisma's runtime loads `.env` when the module is first imported), so the behaviour was undocumented, invisible and unconditional - and a fresh clone still failed at start-up with `AUTH_ACCESS_TOKEN_SECRET is required` because the shipped `.env` carries no auth secret.
+4. The auth suite attributed cleanup by email prefix and `X-Request-Id`; requests without a client id (and the Redis-outage account) left 1 `User`, ~32 `AuditEvent` rows and 1 `IdempotencyKey` per run. `packages/db`'s resource-pair test also left one `AuditEvent` whose actor it had already deleted (an email filter cannot match a null-actor row).
+5. Two generated artifacts were tracked.
+
+Files changed:
+- `.github/workflows/ci.yml` - `redis:7-alpine` service with a `redis-cli ping` health check, job-level `AUTH_TEST_REDIS_URL` + `REQUIRE_REDIS_TESTS=1`, and a `pnpm lint` step between typecheck and test.
+- `apps/api/eslint.config.mjs` (new), `apps/api/package.json` (`lint` script plus `eslint`/`@typescript-eslint/parser`/`@typescript-eslint/eslint-plugin` devDependencies at the majors `apps/web` already used), `pnpm-lock.yaml` (regenerated with `pnpm install --offline`; no version changed).
+- `apps/api/src/common/env-file.ts` (new), `apps/api/src/main.ts` (loader called first in `bootstrap()`, `x-powered-by` disabled), `apps/api/src/common/app-config.ts` (production HMAC-secret floor), `apps/api/tests/env-file.test.mjs` (new, 8 tests), `apps/api/tests/registration-config.test.mjs`, `apps/api/tests/auth-api.test.mjs` (request-id tagging, deletion ordering, `assertNoResidue`, `REQUIRE_REDIS_TESTS`, hermetic environment).
+- `packages/db/tests/helpers.mjs` (cleanup also matches `resourceType`/`resourceId` for rows whose actor is already gone).
+- `.gitignore` (`*.log`, `tmp-build*.log`, the existing `.test-build/` rule documented); `git rm --cached tmp-build3.log packages/contracts/.test-build/*.js` (staged deletions, not committed).
+- `.env.example`, `docs/Phase3/PHASE3_RUNBOOK.md`, `docs/Phase4/AUTH_SESSIONS.md`, `docs/Phase4/POST_MERGE_STABILIZATION.md` (new), `TASK_STATUS.md`.
+
+Two defects found *during* verification and fixed before closing:
+- `loadEnvironmentFile({ env })` documented that it populates the caller's record, but `process.loadEnvFile` only writes to `process.env`, so a caller-supplied record stayed empty and `appliedKeys` was computed from the wrong object. The snapshot is now the union of `process.env` and the caller's record, and the contributed keys are mirrored back. A new test covers it, and an ambient `API_ENV_FILE` exported by a developer is neutralised per test.
+- `auth-api.test.mjs` inherited the developer's shell for `AUTH_ALLOWED_ORIGINS`/`AUTH_COOKIE_SECURE`: exporting `AUTH_ALLOWED_ORIGINS=https://...` turned every browser-origin request into `403` and failed 23 tests with no code change. Both variables are now pinned in `apiEnv` (explicit overrides still win) and `API_ENV_FILE` is dropped unless a test sets it. Verified by running `env-file.test.mjs` + `auth-api.test.mjs` (37 tests) with a hostile `API_ENV_FILE=C:\does-not-exist\bogus.env` still exported: 37 pass, 0 fail - a leaked path would otherwise have aborted start-up with "API_ENV_FILE points at ... which does not exist", and the hostile origin case was re-run earlier (29/29 pass).
+
+Verification (Windows PowerShell, 2026-10-27; disposable database `learnpassport_stabilization_423` on the local `postgres:16-alpine` container at `localhost:5436`, Redis 7 on `127.0.0.1:6379`; the development databases `learnpassport`/`learnpassport_test` were not touched):
+- `DATABASE_URL=<disposable> pnpm --filter @learnpassport/db db:status` -> PASS, "4 migrations found", "Database schema is up to date!".
+- `$env:TEST_DATABASE_URL=<disposable>; $env:REQUIRE_DATABASE_TESTS=1; $env:REQUIRE_REDIS_TESTS=1; $env:AUTH_TEST_REDIS_URL=redis://127.0.0.1:6379; pnpm test` -> PASS (exit 0). `packages/contracts` 42 pass; `packages/db` 35 pass; `apps/web` 30 pass; `apps/api` 96 pass; **203 tests, 0 fail, 0 cancelled, 0 skipped**.
+- Residue check immediately afterwards, straight SQL against the same database: `User` 0, `AuthSession` 0, `SessionRefreshToken` 0, `AuthToken` 0, `AuditEvent` 0, `IdempotencyKey` 0, `GuardianConsentRecord` 0, `GuardianStudentRelationship` 0 - repeated runs no longer accumulate rows.
+- `pnpm lint` -> PASS (exit 0): `apps/api lint: Done` and `apps/web lint: Done`, with no rule disabled to obtain the pass.
+- `pnpm typecheck` -> PASS (exit 0); 8 projects reported `Done` (`packages/db` has no typecheck script).
+- `pnpm build` -> PASS (exit 0): `packages/contracts` and `apps/api` built, `apps/web` reported "Compiled successfully", `apps/api/dist/main.js` emitted.
+- `pnpm lint` is a real gate, not a no-op: a temporary `apps/api/src/__lint-probe.ts` containing an unused constant made `eslint` exit 1 with `@typescript-eslint/no-unused-vars` ("Allowed unused vars must match /^_/u"), and the probe file was deleted afterwards.
+- `.github/workflows/ci.yml` parsed with Python/PyYAML: 1 job, services `postgres` and `redis`, 10 steps in the expected order.
+- `git check-ignore` confirms the untracked-artifact rules match the removed paths (`.gitignore:15:*.log` for `tmp-build3.log`, `.gitignore:12:.test-build/` for `packages/contracts/.test-build/index.js`).
+- Negative: `REQUIRE_REDIS_TESTS=1` with `AUTH_TEST_REDIS_URL=redis://127.0.0.1:6399` -> exit 1, "Redis-backed authentication tests are required but redis://127.0.0.1:6399 is not reachable. Start Redis (`docker compose up -d redis`) ...". The gate fails the job instead of skipping.
+- Negative: start-up with an existing but empty environment file -> exit 1, "AUTH_ACCESS_TOKEN_SECRET is required. Generate one with `node -e ...`".
+- Negative: `NODE_ENV=production` without `AUDIT_IP_HASH_SECRET` -> exit 1, "AUDIT_IP_HASH_SECRET is required when NODE_ENV=production: audit IP digests must be keyed HMAC-SHA256 values."
+- Negative: `NODE_ENV=production` with a 16-character `AUDIT_IP_HASH_SECRET` -> exit 1, "AUDIT_IP_HASH_SECRET must be at least 32 characters when NODE_ENV=production."
+- Positive manual run (`tsx src/main.ts`, development configuration, temporary secrets, port 4102): start-up logged the discovered root `.env` (`Read D:\...\Learnova\.env (every variable it defines was already set)` - Prisma Client loads it at import time, so the loader contributes nothing new but now says so instead of reporting a bare `0`), `GET /api/v1/health` returned `200 {"status":"ok","service":"learnpassport-api"}`, the response carried **no `X-Powered-By` header**, and the five auth routes were mapped. An isolated probe importing only `@prisma/client` confirmed the import-time load (all five root `.env` keys appear), which is why this is documented rather than assumed.
+- Docker note: the local engine stopped once mid-session (both containers exited with code 255); they were restarted, the disposable database still reported "up to date", and no migration or reset was run against a non-local or shared database.
+
+
+Not verified:
+- No GitHub Actions conclusion and no pull-request review state: both need an authenticated `gh` session. The workflow file parses and every command it runs was executed locally, but "CI is green" is not claimed.
+- No deployment and no TLS. The fail-closed throttle `503` path is asserted by the Redis-outage suite against a real Redis stop, not by a production incident.
+
+Risks / follow-ups (details in `docs/Phase4/POST_MERGE_STABILIZATION.md` §9):
+- Prisma Client loads `.env` at import time, independently of `common/env-file.ts`, and that also happens in production. It never overrides platform-provided variables, but it can supply keys the platform does not: a deployment artifact must not contain a `.env`. The Prisma CLI still reads `packages/db/.env`, so `DATABASE_URL`/`REDIS_URL` must stay in sync with the root `.env` until a `prisma.config.ts` decision is made.
+- `pnpm install --no-frozen-lockfile` stays in CI until a green run confirms the resolution is stable.
+- No retention job yet for `AuthSession`, `SessionRefreshToken`, `AuthToken`, `IdempotencyKey` or `AuditEvent`.
+- The tracked-artifact deletions are staged but uncommitted; committing them is part of the pending review.
+- The remote is named `main`, not `origin`, and was left untouched.
+
+Blockers: none functional. Commit, push, PR review and the Actions run require explicit authorisation.
+
+Next task: unchanged from `PH4-02-04` - Phase 4.2.4 email-verification delivery and consumption (`auth.verify-email`, `auth.resend-verification`) on the existing `AuthToken` flow, then wiring `apps/web` to `login`/`refresh`/`me`/`logout`. Do not start 4.2.5 (RBAC) or 4.2.6 automatically.
+
+
 ## Agent handoff template
 
 Task ID | Branch | Files changed | Commands run/results | Risks | Blocked decisions | Next step
+

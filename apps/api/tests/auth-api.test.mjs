@@ -8,6 +8,8 @@
 //
 // The suite self-skips without TEST_DATABASE_URL and refuses a non-local host.
 // Set REQUIRE_DATABASE_TESTS=1 (CI does) to turn that skip into a hard failure.
+// Set REQUIRE_REDIS_TESTS=1 (CI does) to turn an unreachable Redis from a skip
+// into a failure, so the distributed-throttle tests cannot silently disappear.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -34,11 +36,19 @@ const TSX_CLI = resolve(API_DIR, "node_modules", "tsx", "dist", "cli.mjs");
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const REDIS_URL = process.env.AUTH_TEST_REDIS_URL ?? "redis://127.0.0.1:6379";
 const STARTUP_TIMEOUT_MS = 45_000;
+/** CI sets this so an absent Redis fails the job instead of skipping a suite. */
+const REQUIRE_REDIS_TESTS = process.env.REQUIRE_REDIS_TESTS === "1";
+const REDIS_REQUIRED_MESSAGE =
+  `Redis-backed authentication tests are required but ${REDIS_URL} is not reachable. ` +
+  "Start Redis (`docker compose up -d redis`) or point AUTH_TEST_REDIS_URL at a " +
+  "dedicated instance.";
 
 const EMAIL_DOMAIN = "auth-test.example";
 const PASSWORD = "correct-horse-battery-42";
 const ACCESS_TOKEN_SECRET = "auth-integration-test-secret-0123456789abcd";
 const AUDIT_SECRET = "auth-integration-audit-secret";
+/** Production refuses anything shorter than 32 characters. */
+const PRODUCTION_AUDIT_SECRET = "auth-integration-audit-secret-for-production";
 const ALLOWED_ORIGIN = "http://localhost:3000";
 const OTHER_ALLOWED_ORIGIN = "http://127.0.0.1:3000";
 const DISALLOWED_ORIGIN = "https://evil.example";
@@ -121,8 +131,21 @@ function apiEnv(port, overrides = {}) {
     AUTH_RATE_LIMIT_STORE: "memory",
     AUDIT_IP_HASH_SECRET: AUDIT_SECRET,
     TRUST_PROXY_HOPS: "0",
+    // Pinned so a developer's shell cannot change the posture the assertions
+    // describe: an exported `AUTH_ALLOWED_ORIGINS` makes every browser-origin
+    // request 403, and `AUTH_COOKIE_SECURE=true` adds a `Secure` attribute that
+    // the cookie assertions reject. Explicit overrides still win.
+    AUTH_ALLOWED_ORIGINS: `${ALLOWED_ORIGIN},${OTHER_ALLOWED_ORIGIN}`,
+    AUTH_COOKIE_SECURE: "false",
     ...overrides,
   };
+
+  // `API_ENV_FILE` is honoured even under NODE_ENV=test, so a path exported in
+  // the shell would reconfigure the app under test. Only an explicit override
+  // keeps it.
+  if (!("API_ENV_FILE" in overrides)) {
+    delete env.API_ENV_FILE;
+  }
 
   // An `undefined` override removes the inherited variable, which is how the
   // start-up failure cases are built.
@@ -140,8 +163,13 @@ function apiEnv(port, overrides = {}) {
  *
  * Output is captured so a start-up crash (bad configuration, unreachable
  * database, missing migration) is reported instead of timing out silently.
+ *
+ * `requestIdTag` becomes the default `X-Request-Id` prefix for every request the
+ * returned clients make. The API honours a well-formed client request id, so an
+ * audit row written for an unknown address (which has no account to reference)
+ * stays attributable to this run and can be deleted afterwards.
  */
-async function startApi(overrides = {}) {
+async function startApi(overrides = {}, requestIdTag = "authtest") {
   const port = await getFreePort();
   const child = spawn(process.execPath, [TSX_CLI, "src/main.ts"], {
     cwd: API_DIR,
@@ -160,6 +188,7 @@ async function startApi(overrides = {}) {
 
   const baseUrl = `http://127.0.0.1:${port}/api/v1`;
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+  let requestCount = 0;
 
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
@@ -170,7 +199,12 @@ async function startApi(overrides = {}) {
       const response = await fetch(`${baseUrl}/health`);
 
       if (response.ok) {
-        return { baseUrl, child, output: () => output };
+        return {
+          baseUrl,
+          child,
+          output: () => output,
+          nextRequestId: () => `${requestIdTag}-auto-${(requestCount += 1)}`,
+        };
       }
     } catch {
       // Not listening yet.
@@ -252,6 +286,12 @@ function createClient(server, options = {}) {
     } = config;
 
     const finalHeaders = { ...headers };
+
+    // Attributable by default: cleanup deletes this run's audit rows (including
+    // the ones written for an unknown address) by the request-id tag.
+    if (!finalHeaders["x-request-id"] && typeof server.nextRequestId === "function") {
+      finalHeaders["x-request-id"] = server.nextRequestId();
+    }
 
     if (body !== undefined) {
       finalHeaders["content-type"] = "application/json";
@@ -356,12 +396,60 @@ async function createAccount(prisma, options) {
   });
 }
 
-/** Removes everything this run created, so the database stays disposable. */
+/**
+ * Removes everything this run created, so repeated runs cannot accumulate rows.
+ *
+ * Every fixture account carries the run's `tag` in its email, so the accounts are
+ * found without a broad scan and deleting them cascades to the credentials,
+ * roles, profiles, sessions and refresh tokens they own. Audit rows are removed
+ * *before* the users: `AuditEvent.actorUserId`/`subjectUserId` are
+ * `ON DELETE SET NULL`, so deleting the account first would leave the audit row
+ * behind with a null reference. Rows written for an unknown address or a
+ * throttled attempt have no account at all, which is why every request in this
+ * file carries a request id inside the tag. Idempotency keys are matched on the
+ * tag-prefixed keys the registration test sends.
+ */
 async function cleanup(prisma, tag) {
-  await prisma.auditEvent.deleteMany({ where: { requestId: { startsWith: tag } } });
-  await prisma.user.deleteMany({
-    where: { normalizedEmail: { startsWith: `${tag}-` } },
+  const users = await prisma.user.findMany({
+    where: { normalizedEmail: { startsWith: tag } },
+    select: { id: true },
   });
+  const userIds = users.map((user) => user.id);
+
+  if (userIds.length > 0) {
+    await prisma.auditEvent.deleteMany({
+      where: {
+        OR: [
+          { actorUserId: { in: userIds } },
+          { subjectUserId: { in: userIds } },
+        ],
+      },
+    });
+
+    // Sessions, refresh tokens, credentials, roles and profiles cascade here.
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  }
+
+  await prisma.auditEvent.deleteMany({ where: { requestId: { startsWith: tag } } });
+  await prisma.idempotencyKey.deleteMany({ where: { key: { startsWith: tag } } });
+}
+
+/**
+ * Fails the suite when a fixture row survived, so a regression in `cleanup`
+ * shows up as a test failure instead of slow growth of the test database.
+ */
+async function assertNoResidue(prisma, tag) {
+  const [users, auditEvents, idempotencyKeys] = await Promise.all([
+    prisma.user.count({ where: { normalizedEmail: { startsWith: tag } } }),
+    prisma.auditEvent.count({ where: { requestId: { startsWith: tag } } }),
+    prisma.idempotencyKey.count({ where: { key: { startsWith: tag } } }),
+  ]);
+
+  assert.deepEqual(
+    { users, auditEvents, idempotencyKeys },
+    { users: 0, auditEvents: 0, idempotencyKeys: 0 },
+    `fixture rows remain for ${tag}`,
+  );
 }
 
 function sha256Hex(value) {
@@ -405,18 +493,30 @@ describe("authentication endpoints", { skip: skipReason }, () => {
     prisma = new PrismaClient({ datasourceUrl: TEST_DATABASE_URL });
     await prisma.$connect();
     await cleanup(prisma, tag);
-    server = await startApi(generousThrottle);
+    server = await startApi(generousThrottle, tag);
   });
 
   after(async () => {
     try {
       if (prisma) {
         await cleanup(prisma, tag);
+        await assertNoResidue(prisma, tag);
       }
     } finally {
       await prisma?.$disconnect();
       await stopApi(server);
     }
+  });
+
+  it("serves the liveness probe without advertising the server stack", async () => {
+    // Health stays unauthenticated and cheap; the response must not leak an
+    // `X-Powered-By` banner (disabled in `src/main.ts`).
+    const response = await fetch(`${server.baseUrl}/health`);
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-powered-by"), null);
+    assert.equal(body.status, "ok");
   });
 
   it("rejects a malformed login body with the shared validation envelope", async () => {
@@ -1430,17 +1530,21 @@ describe("login throttling (in-process store)", { skip: skipReason }, () => {
     prisma = new PrismaClient({ datasourceUrl: TEST_DATABASE_URL });
     await prisma.$connect();
     await cleanup(prisma, tag);
-    server = await startApi({
-      AUTH_LOGIN_POINTS: "2",
-      AUTH_LOGIN_IP_POINTS: "2",
-      AUTH_LOGIN_BLOCK_SECONDS: "60",
-    });
+    server = await startApi(
+      {
+        AUTH_LOGIN_POINTS: "2",
+        AUTH_LOGIN_IP_POINTS: "2",
+        AUTH_LOGIN_BLOCK_SECONDS: "60",
+      },
+      tag,
+    );
   });
 
   after(async () => {
     try {
       if (prisma) {
         await cleanup(prisma, tag);
+        await assertNoResidue(prisma, tag);
       }
     } finally {
       await prisma?.$disconnect();
@@ -1500,27 +1604,40 @@ describe("login throttling (in-process store)", { skip: skipReason }, () => {
 });
 
 describe("redis unavailable", { skip: skipReason }, () => {
+  const tag = `authtest-down-${randomUUID().slice(0, 8)}`;
   let server;
   let prisma;
 
   before(async () => {
     prisma = new PrismaClient({ datasourceUrl: TEST_DATABASE_URL });
     await prisma.$connect();
+    await cleanup(prisma, tag);
     // Nothing listens on this port: the throttle must fail closed.
-    server = await startApi({
-      AUTH_RATE_LIMIT_STORE: "redis",
-      REDIS_URL: "redis://127.0.0.1:6399",
-      AUTH_RATE_LIMIT_TIMEOUT_MS: "300",
-    });
+    server = await startApi(
+      {
+        AUTH_RATE_LIMIT_STORE: "redis",
+        REDIS_URL: "redis://127.0.0.1:6399",
+        AUTH_RATE_LIMIT_TIMEOUT_MS: "300",
+      },
+      tag,
+    );
   });
 
   after(async () => {
-    await prisma?.$disconnect();
-    await stopApi(server);
+    try {
+      if (prisma) {
+        // This suite creates an account too, so it cleans up like the others
+        // instead of leaving a user behind when it runs last.
+        await cleanup(prisma, tag);
+        await assertNoResidue(prisma, tag);
+      }
+    } finally {
+      await prisma?.$disconnect();
+      await stopApi(server);
+    }
   });
 
   it("answers 503 instead of disabling protection, and creates no session", async () => {
-    const tag = `authtest-down-${randomUUID().slice(0, 8)}`;
     const email = `${tag}@${EMAIL_DOMAIN}`;
     const account = await createAccount(prisma, { email });
 
@@ -1606,18 +1723,32 @@ describe("redis-backed login throttling", { skip: skipReason }, () => {
 
     if (!redis) {
       // Without the store the API can only answer 503, which the previous suite
-      // already covers; skip instead of failing on an environment problem.
+      // already covers. CI requires Redis (`REQUIRE_REDIS_TESTS=1`), so this is
+      // a hard failure there instead of a silently skipped security test.
+      if (REQUIRE_REDIS_TESTS) {
+        throw new Error(REDIS_REQUIRED_MESSAGE);
+      }
+
       return;
     }
 
-    server = await startApi({
-      AUTH_RATE_LIMIT_STORE: "redis",
-      REDIS_URL,
-      AUTH_RATE_LIMIT_PREFIX: prefix,
-      AUTH_LOGIN_IP_POINTS: "2",
-      AUTH_LOGIN_POINTS: "100",
-      AUTH_LOGIN_BLOCK_SECONDS: "60",
-    });
+    server = await startApi(
+      {
+        AUTH_RATE_LIMIT_STORE: "redis",
+        REDIS_URL,
+        AUTH_RATE_LIMIT_PREFIX: prefix,
+        AUTH_LOGIN_IP_POINTS: "2",
+        AUTH_LOGIN_POINTS: "100",
+        AUTH_LOGIN_BLOCK_SECONDS: "60",
+        // The fail-closed budget is production behaviour (`AUTH_RATE_LIMIT_TIMEOUT_MS`,
+        // default 1500 ms). It stays at its default in every other suite; here it is
+        // raised so the first request of a cold process cannot race the Redis
+        // handshake on a loaded machine and turn a correct 401 into a 503. The
+        // Redis-outage suite owns the fail-closed assertion.
+        AUTH_RATE_LIMIT_TIMEOUT_MS: "10000",
+      },
+      tag,
+    );
   });
 
   after(async () => {
@@ -1625,6 +1756,7 @@ describe("redis-backed login throttling", { skip: skipReason }, () => {
       await deleteKeys();
       if (prisma) {
         await cleanup(prisma, tag);
+        await assertNoResidue(prisma, tag);
       }
     } finally {
       await prisma?.$disconnect();
@@ -1636,6 +1768,11 @@ describe("redis-backed login throttling", { skip: skipReason }, () => {
 
   it("counts attempts in Redis under digest keys with no personal data", async (t) => {
     if (!redis || !server) {
+      if (REQUIRE_REDIS_TESTS) {
+        // Reached only if `before` did not run (skipped database suite).
+        assert.fail(REDIS_REQUIRED_MESSAGE);
+      }
+
       t.skip("Redis is not reachable; set AUTH_TEST_REDIS_URL to run this suite");
       return;
     }
@@ -1667,6 +1804,20 @@ describe("redis-backed login throttling", { skip: skipReason }, () => {
 });
 
 describe("authentication configuration at start-up", { skip: skipReason }, () => {
+  /**
+   * A configuration that is valid in production, so each case below fails for
+   * exactly the one reason it is testing.
+   */
+  const validProduction = {
+    NODE_ENV: "production",
+    AUTH_ALLOWED_ORIGINS: "https://learnova.com",
+    AUTH_COOKIE_SECURE: "true",
+    AUTH_RATE_LIMIT_STORE: "redis",
+    REGISTRATION_RATE_LIMIT_STORE: "redis",
+    REDIS_URL: "redis://127.0.0.1:6379",
+    AUDIT_IP_HASH_SECRET: PRODUCTION_AUDIT_SECRET,
+  };
+
   it("refuses to start without a signing secret", async () => {
     const result = await runUntilExit({ AUTH_ACCESS_TOKEN_SECRET: undefined });
 
@@ -1683,14 +1834,41 @@ describe("authentication configuration at start-up", { skip: skipReason }, () =>
 
   it("refuses the in-process throttle store in production", async () => {
     const result = await runUntilExit({
-      NODE_ENV: "production",
-      AUTH_ALLOWED_ORIGINS: "https://learnova.com",
-      AUTH_COOKIE_SECURE: "true",
+      ...validProduction,
       AUTH_RATE_LIMIT_STORE: "memory",
     });
 
     assert.notEqual(result.code, 0);
     assert.match(result.output, /not allowed when NODE_ENV=production/);
+  });
+
+  it("refuses production without a keyed audit IP digest", async () => {
+    // Without a key the digest is an unkeyed SHA-256 of a low-entropy address,
+    // which is brute-forceable over the IPv4 space.
+    const result = await runUntilExit({
+      ...validProduction,
+      AUDIT_IP_HASH_SECRET: undefined,
+    });
+
+    assert.notEqual(result.code, 0);
+    assert.match(
+      result.output,
+      /AUDIT_IP_HASH_SECRET is required when NODE_ENV=production/,
+    );
+  });
+
+  it("refuses a production audit secret shorter than 32 characters", async () => {
+    const result = await runUntilExit({
+      ...validProduction,
+      // Accepted outside production, refused inside it.
+      AUDIT_IP_HASH_SECRET: AUDIT_SECRET,
+    });
+
+    assert.notEqual(result.code, 0);
+    assert.match(
+      result.output,
+      /AUDIT_IP_HASH_SECRET must be at least 32 characters when NODE_ENV=production/,
+    );
   });
 });
 

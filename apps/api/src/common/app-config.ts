@@ -48,7 +48,17 @@ export type Env = Record<string, string | undefined>;
 /** OWASP's Argon2id minimum: 19 MiB memory, 2 iterations, 1 lane. */
 export const ARGON2_MIN_MEMORY_KIB = 19_456;
 export const ARGON2_MIN_TIME_COST = 2;
+/** Minimum `AUDIT_IP_HASH_SECRET` length outside production. */
 export const MIN_HASH_SECRET_LENGTH = 16;
+/**
+ * Minimum `AUDIT_IP_HASH_SECRET` length in production.
+ *
+ * An HMAC key needs 256 bits of unpredictable material to stop an attacker who
+ * holds an audit digest from testing candidate addresses offline. Production
+ * therefore has to provide at least 32 characters; shorter values are refused at
+ * start-up rather than accepted for convenience.
+ */
+export const MIN_PRODUCTION_HASH_SECRET_LENGTH = 32;
 
 /**
  * Reads a bounded whole number from the environment.
@@ -168,16 +178,34 @@ export function resolveIdempotencyConfig(env: Env = process.env): IdempotencyCon
 
 export function resolveAuditConfig(env: Env = process.env): AuditConfig {
   const secret = env.AUDIT_IP_HASH_SECRET?.trim() || null;
+  const isProduction = env.NODE_ENV === "production";
 
-  if (secret !== null) {
-    if (secret.length < MIN_HASH_SECRET_LENGTH) {
+  if (secret === null) {
+    if (isProduction) {
+      // A production deployment must key its IP digests: an unkeyed SHA-256 over
+      // the IPv4 space is reversible by brute force. Refusing to start is the
+      // only fail-closed option, because the audit row is written on every
+      // attempt and there is no safe fallback.
       throw new Error(
-        `AUDIT_IP_HASH_SECRET must be at least ${MIN_HASH_SECRET_LENGTH} characters.`,
+        "AUDIT_IP_HASH_SECRET is required when NODE_ENV=production: audit IP " +
+          "digests must be keyed HMAC-SHA256 values.",
       );
     }
 
-    return { ipHashSecret: secret };
+    return { ipHashSecret: null };
   }
 
-  return { ipHashSecret: null };
+  const minimumLength = isProduction
+    ? MIN_PRODUCTION_HASH_SECRET_LENGTH
+    : MIN_HASH_SECRET_LENGTH;
+
+  if (secret.length < minimumLength) {
+    throw new Error(
+      isProduction
+        ? `AUDIT_IP_HASH_SECRET must be at least ${MIN_PRODUCTION_HASH_SECRET_LENGTH} characters when NODE_ENV=production.`
+        : `AUDIT_IP_HASH_SECRET must be at least ${MIN_HASH_SECRET_LENGTH} characters.`,
+    );
+  }
+
+  return { ipHashSecret: secret };
 }

@@ -227,3 +227,48 @@ test("audit and idempotency configuration bound their values", () => {
     /TRUST_PROXY_HOPS must be between 0 and 5/,
   );
 });
+
+test("production requires a keyed, 32-character audit IP digest", () => {
+  // An unkeyed digest is reversible over the IPv4 space, so production cannot
+  // fall back to one.
+  assert.throws(
+    () => resolveAuditConfig({ NODE_ENV: "production" }),
+    /AUDIT_IP_HASH_SECRET is required when NODE_ENV=production/,
+  );
+
+  assert.throws(
+    () =>
+      resolveAuditConfig({
+        NODE_ENV: "production",
+        AUDIT_IP_HASH_SECRET: "0123456789abcdef0123456789abcde",
+      }),
+    /must be at least 32 characters when NODE_ENV=production/,
+  );
+
+  const secret = "0123456789abcdef0123456789abcdef";
+
+  assert.equal(
+    resolveAuditConfig({ NODE_ENV: "production", AUDIT_IP_HASH_SECRET: secret })
+      .ipHashSecret,
+    secret,
+  );
+  // The same value stays acceptable outside production, where a short digest key
+  // is allowed for local development.
+  assert.equal(
+    resolveAuditConfig({ NODE_ENV: "development", AUDIT_IP_HASH_SECRET: "0123456789abcdef" })
+      .ipHashSecret,
+    "0123456789abcdef",
+  );
+});
+
+test("a keyed IP digest survives serialization but not a key change", () => {
+  const secret = "0123456789abcdef0123456789abcdef";
+  const first = hashIpAddress("203.0.113.7", secret);
+
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.equal(hashIpAddress("203.0.113.7", secret), first);
+  // Rotating the key breaks correlation with earlier rows: this is the documented
+  // consequence of rotating AUDIT_IP_HASH_SECRET.
+  assert.notEqual(hashIpAddress("203.0.113.7", `${secret}-rotated`), first);
+  assert.notEqual(hashIpAddress("203.0.113.8", secret), first);
+});
