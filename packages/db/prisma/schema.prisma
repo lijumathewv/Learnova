@@ -113,6 +113,13 @@ enum GuardianConsentStatus {
 
 enum AuditAction {
   REGISTRATION_REQUESTED
+  /// Added in Phase 4.2.2: a registration was refused for a policy, validation,
+  /// duplicate or dependency reason. Metadata carries a short allowlisted reason.
+  REGISTRATION_REJECTED
+  /// Added in Phase 4.2.2: the registration throttle refused the request.
+  REGISTRATION_RATE_LIMITED
+  /// Added in Phase 4.2.2: the normalized email already had an account.
+  REGISTRATION_DUPLICATE
   EMAIL_VERIFICATION_REQUESTED
   EMAIL_VERIFIED
   LOGIN_SUCCEEDED
@@ -436,4 +443,38 @@ model AuditEvent {
   @@index([action, createdAt])
   @@index([subjectUserId, createdAt])
   @@index([createdAt])
+}
+
+/// Durable idempotency ledger for mutations whose route-registry entry requires
+/// an `Idempotency-Key` (registration in Phase 4.2.2).
+///
+/// The key is scoped to the route, stores a digest of the request's non-secret
+/// fields and the first response, so a retry replays instead of creating a
+/// second account. A process-local Map would lose this state on restart and
+/// across instances, which is why it lives in PostgreSQL.
+///
+/// `lockExpiresAt` bounds how long an in-flight reservation blocks a retry:
+/// after it passes, a retry may take the reservation over. Rows are kept for
+/// `expiresAt` (24h by default) and replayed within that window.
+model IdempotencyKey {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Route id from `AUTH_ROUTES`, for example "auth.register.student".
+  scope String
+  /// Client-supplied key: opaque, bounded, never treated as a secret.
+  key String
+  /// SHA-256 hex digest of the canonical secret-free request fingerprint.
+  requestHash String
+  /// Set when the first request committed and its response can be replayed.
+  completedAt    DateTime?
+  responseStatus Int?
+  responseBody   Json?
+  /// A retry may take over an unfinished reservation after this instant.
+  lockExpiresAt DateTime
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  expiresAt     DateTime
+
+  @@unique([scope, key])
+  @@index([expiresAt])
 }

@@ -123,5 +123,51 @@ Risks / follow-ups:
 - CI applies migrations with `prisma migrate deploy` only; drift detection stays local (`pnpm --filter @learnpassport/db db:status`).
 Next task: unchanged from `PH4-02-01` — implement the `/api/v1/auth` controllers once token TTLs, cookie/CSRF strategy and the mail provider are approved.
 
+## PH4-02-03: Production registration API (Phase 4.2.2)
+Status: implemented and verified locally (typecheck, static/unit tests, database-backed integration tests over real HTTP, production build). **Uncommitted**: the whole slice is in the `main` working tree; create `feat/phase-4-2-2-registration-api` and open one PR for it before merging.
+Scope:
+- `POST /api/v1/auth/register/{student,teacher,parent}` in `apps/api`, mounted from the existing `AUTH_ROUTES` contract, returning `201 RegistrationAcceptedResponse` and creating a `PENDING_VERIFICATION` account plus role profile.
+- Argon2id password hashing (`@node-rs/argon2`, OWASP floor enforced by configuration).
+- Database-backed idempotency with a request fingerprint, replay of the stored response and conflict detection, committed in the same transaction as the account write.
+- Distributed rate limiting (`rate-limiter-flexible` on Redis, per-IP *and* per-email bucket per route) that fails closed when the store is unavailable.
+- Append-only audit trail for accepted, duplicate, rejected and rate-limited attempts, with allowlisted metadata and pseudonymized IPs.
+- Shared error envelope (`ApiErrorResponse`) rendered in exactly one place, including `429`/`503`/`409 IDEMPOTENCY_CONFLICT`.
+Out of scope (unchanged by design): sessions, cookies, tokens, email delivery, verification, login/refresh/logout/reset, guardian links and consent records, teacher verification and approval, payments, refunds, payouts, pricing, and any web/mobile form wiring. No policy was invented; the open decisions are carried in `docs/Phase4/REGISTRATION_API.md` §13.
+Files added/changed:
+- `apps/api/src/auth/**` — `registration.controller.ts`, `registration.service.ts`, `registration-audit.service.ts`, `registration-idempotency.service.ts`, `registration-rate-limit.service.ts`, `password-hasher.service.ts`, `registration.module.ts`.
+- `apps/api/src/common/**` — `app-config.ts`, `api-errors.ts`, `api-error.filter.ts`, `request-context.ts`, `request-context.middleware.ts`.
+- `apps/api/src/prisma/**`, `apps/api/src/health/health.controller.ts`, `apps/api/src/module.ts`, `apps/api/src/main.ts`.
+- `apps/api/tests/foundation.test.mjs` (rewritten), `apps/api/tests/registration-config.test.mjs`, `apps/api/tests/registration-api.test.mjs`, `apps/api/package.json`.
+- `packages/contracts/src/{errors,identity,validation}.ts` (`SERVICE_UNAVAILABLE`, registration request/response contracts, idempotency-key parser), `packages/contracts/package.json`, `packages/contracts/tsconfig.build.json`.
+- `packages/db/prisma/schema.prisma`, `packages/db/prisma/migrations/20261026213000_phase4_2_2_registration_api/**`.
+- `docs/Phase4/REGISTRATION_API.md`, `.env.example`, `TASK_STATUS.md`, root `package.json`.
+Root cause found and fixed during verification: the first end-to-end run returned empty output and failed requests. `tsx` transpiles with esbuild, which does **not** emit `design:paramtypes`, so Nest resolved every implicitly typed constructor parameter as `undefined`; the same code compiles cleanly under `tsc`. Every constructor in the registration stack now uses an explicit `@Inject(Token)`, and `tests/foundation.test.mjs` fails if a provider or controller parameter omits one.
+Key decisions:
+- Idempotency is a table (`IdempotencyKey`, unique `(scope, key)`, CHECK constraints on key shape, digest shape, response pairing and lock/expiry ordering), not process memory, so a retry survives a restart and is safe across instances.
+- The fingerprint excludes `password` (hashing happens outside the transaction) and covers everything else canonically; a reused key with a different payload is `409 IDEMPOTENCY_CONFLICT`.
+- Duplicate email returns a generic `409 CONFLICT` (no enumeration) and is audited as `REGISTRATION_DUPLICATE`.
+- Rate limiting runs before validation and before any database work; the store failing or timing out yields `503 SERVICE_UNAVAILABLE` with `Retry-After`, never an unbounded pass-through. `REGISTRATION_RATE_LIMIT_STORE=memory` is refused in production and `redis` without `REDIS_URL` stops start-up.
+- `REGISTRATION_REQUESTED` is written inside the account transaction; duplicate/rejected/rate-limited rows are best effort, so an audit outage cannot turn a refusal into a success or a `500`.
+- Teacher subjects link to the seeded `Subject` catalogue by code; registration never creates a subject from user input.
+Commands run (repo root, Windows PowerShell, 2026-10-26) and actual results:
+- `pnpm --filter @learnpassport/contracts build` -> PASS (exit 0).
+- `pnpm --filter @learnpassport/api typecheck` -> PASS (exit 0, no diagnostics).
+- `pnpm typecheck` -> PASS (exit 0); 8 projects reported `Done` (`packages/config`, `packages/contracts`, `packages/domain`, `packages/ui-web`, `apps/api`, `apps/web`, `apps/mobile`, `apps/worker`; `packages/db` has no typecheck script).
+- Disposable database `learnpassport_42_tests` created on the local PostgreSQL 16 container (windows port 5436) and migrated with `pnpm --filter @learnpassport/db db:deploy`; `_prisma_migrations` lists all three migrations (`initial`, `phase4_2_1_identity_architecture`, `phase4_2_2_registration_api`).
+- `$env:TEST_DATABASE_URL=<learnpassport_42_tests>; $env:REQUIRE_DATABASE_TESTS=1; pnpm --filter @learnpassport/api test` -> PASS (exit 0). 30 tests, 30 pass, 0 fail, 0 skipped, ~20 s. Covers the liveness probe; a `201` plus the persisted rows for each of the three roles; duplicate address; idempotent replay (one account, identical body); key reuse with a different payload; missing and malformed `Idempotency-Key`; invalid payload; `role` in the body; unknown subject; unknown registration role; the absence of secrets in audit, idempotency and error payloads; and a rate-limit block that returns `429` with `Retry-After` and survives a fresh key and a fresh address.
+- `$env:TEST_DATABASE_URL=<learnpassport_42_tests>; $env:REQUIRE_DATABASE_TESTS=1; pnpm test` -> PASS (exit 0). `apps/api` 30 pass; `packages/contracts` 41 pass; `packages/db` 30 pass; `apps/web` 30 pass; 0 failures, 0 skipped.
+- `pnpm --filter @learnpassport/api build` -> PASS (exit 0, `tsc -p tsconfig.build.json`; `apps/api/dist/main.js` emitted).
+- Negative/regression notes: the run that produced no output earlier was the DI/token problem above, not a test-harness problem; after the fix both the direct `node --test` invocation and the `pnpm` script report the same 30 passing tests.
+- Throwaway databases `learnpassport_42_tests`, `learnpassport_42_verify` and `learnpassport_shadow_diff` were dropped afterwards; the local `learnpassport` and `learnpassport_test` databases were not touched. Temporary debug harness and log files were deleted.
+Not verified: no deployment, no live Redis-backed throttling run (the suite uses the in-memory store, which the configuration permits outside production), and no GitHub Actions run of the new suite (the workflow is unchanged and does not yet set the API test database).
+Blockers: none functional. Decisions still blocked upstream: rate-limit thresholds (provisional defaults), guardian-consent policy, teacher verification/approval workflow, verification-email provider and token TTLs, cookie/CSRF strategy for sign-in. All are listed in `docs/Phase4/REGISTRATION_API.md` §13.
+Risks / follow-ups:
+- `IdempotencyKey` rows are never deleted; a periodic cleanup job using the existing `expiresAt` index is required before retention becomes a storage cost.
+- CI does not run `apps/api/tests/registration-api.test.mjs` against a database yet (no service/env for it); adding it needs the same `db:deploy` step the `packages/db` job already has.
+- Threshold values are placeholders; they are configuration so the decision can move them without code changes.
+- The audit IP digest is only a keyed HMAC when `AUDIT_IP_HASH_SECRET` is set; without it IPv4 addresses are brute-forceable from the digest.
+Next task: implement sign-in/session (`POST /api/v1/auth/login`, refresh rotation, logout) once the token TTL, cookie and CSRF decisions are approved, then wire the existing `apps/web` auth pages to these endpoints and replace their "Development preview" notices.
+
 ## Agent handoff template
+
 Task ID | Branch | Files changed | Commands run/results | Risks | Blocked decisions | Next step
