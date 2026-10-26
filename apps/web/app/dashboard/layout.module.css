@@ -1,0 +1,34 @@
+.shell {
+  min-height: 100vh;
+}
+
+.body {
+  display: flex;
+  min-height: calc(100vh - 68px);
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-8);
+}
+
+.backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .content {
+    padding: var(--space-4);
+  }
+
+  .backdrop {
+    display: block;
+    position: fixed;
+    inset: 68px 0 0;
+    z-index: 20;
+    border: 0;
+    background: rgb(15 23 42 / 45%);
+    cursor: pointer;
+  }
+}
