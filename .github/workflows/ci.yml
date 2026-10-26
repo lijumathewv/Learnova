@@ -5,6 +5,29 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      # Disposable PostgreSQL 16 database for the Prisma integration tests.
+      # The container is created fresh for every run and is never a development
+      # or production database.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: learnpassport_test
+          POSTGRES_USER: learnpassport
+          POSTGRES_PASSWORD: learnpassport_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U learnpassport -d learnpassport_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # `localhost` is required by the localhost-only guard in
+      # packages/db/tests/helpers.mjs; a service published on the runner uses it.
+      TEST_DATABASE_URL: postgresql://learnpassport:learnpassport_ci@localhost:5432/learnpassport_test?schema=public
+      # Fail loudly instead of silently skipping the database suite.
+      REQUIRE_DATABASE_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -15,6 +38,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --no-frozen-lockfile # Bootstrap only: switch to frozen after committing lockfile
+      - name: Generate Prisma Client
+        # Required before any test imports `@prisma/client`; the package's test
+        # script also generates, but this fails fast with a clear step name.
+        run: pnpm --filter @learnpassport/db db:generate
+      - name: Apply migrations to the CI test database
+        # `prisma migrate deploy` reads DATABASE_URL, so it is scoped to this
+        # step and points at the disposable service database only.
+        run: pnpm --filter @learnpassport/db db:deploy
+        env:
+          DATABASE_URL: postgresql://learnpassport:learnpassport_ci@localhost:5432/learnpassport_test?schema=public
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
