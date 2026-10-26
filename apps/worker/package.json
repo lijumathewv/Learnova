@@ -1,0 +1,1 @@
+{"name":"@learnpassport/worker","version":"0.1.0","private":true,"scripts":{"dev":"tsx src/main.ts","typecheck":"tsc --noEmit"},"devDependencies":{"tsx":"^4.19.0","@types/node":"^22.0.0","typescript":"^5.7.3"}}

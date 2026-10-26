@@ -1,0 +1,12 @@
+# Phase 3 acceptance gates
+- [ ] pnpm lockfile generated and committed
+- [ ] clean `pnpm install --frozen-lockfile` succeeds
+- [ ] Postgres and Redis healthy in Docker
+- [ ] Prisma validate/generate/migrate work on local database
+- [ ] NestJS health endpoint responds 200
+- [ ] Next.js landing page loads
+- [ ] Expo launches on Android and iOS simulator or physical device
+- [ ] workspace typechecks, tests and builds pass
+- [ ] GitHub Actions green on a clean runner
+- [ ] secrets absent from repository and logs
+- [ ] human reviewer approves baseline
