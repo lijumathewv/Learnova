@@ -1,0 +1,286 @@
+import { HttpException, HttpStatus } from "@nestjs/common";
+import type { ApiErrorBody, ApiErrorCode, FieldIssue } from "@learnpassport/contracts";
+import {
+  createApiError,
+  GENERIC_AUTH_ERROR_MESSAGE,
+  toValidationApiError,
+} from "@learnpassport/contracts";
+
+/**
+ * Guardrail messages for the registration endpoints.
+ *
+ * Every message below is client-safe: it never names a stored value, a database
+ * detail or whether a specific email address exists.
+ */
+export const REGISTRATION_MESSAGES = {
+  validation: "Some details are not valid. Please check the highlighted fields.",
+  duplicate:
+    "We could not create an account with these details. If you already registered, sign in instead.",
+  idempotencyReused:
+    "This Idempotency-Key was already used for a different registration attempt.",
+  idempotencyInProgress:
+    "A registration with this Idempotency-Key is still being processed. Retry shortly.",
+  rateLimited:
+    "Too many registration attempts. Please wait before trying again.",
+  throttleUnavailable:
+    "Registration is temporarily unavailable. Please try again shortly.",
+  /** The subject catalogue and the published contract disagree. */
+  subjectsUnavailable:
+    "Registration is temporarily unavailable. Please try again shortly.",
+  internal: "Something went wrong. Please try again.",
+} as const;
+
+/**
+ * Guardrail messages for the authentication endpoints (Phase 4.2.3).
+ *
+ * Every message is client-safe. Credential failures share one body so a caller
+ * cannot learn whether an address exists; account-state failures are only
+ * reachable after a correct password, which is the accepted OWASP tradeoff.
+ */
+export const AUTH_MESSAGES = {
+  invalidCredentials: GENERIC_AUTH_ERROR_MESSAGE,
+  emailNotVerified:
+    "Verify your email address before signing in. Check your inbox for the verification link.",
+  accountSuspended:
+    "This account is suspended. Contact support if you believe this is a mistake.",
+  accountDisabled:
+    "This account is disabled. Contact support if you believe this is a mistake.",
+  authenticationRequired: "Authentication is required.",
+  sessionInvalid: "Your session has ended. Sign in again.",
+  tokenInvalid: "This session is not valid any more. Sign in again.",
+  tokenExpired: "This session has expired. Sign in again.",
+  tokenConsumed: "This session was refreshed from another request. Use the newest token.",
+  csrfRejected:
+    "This request was blocked by a security check. Reload the page and try again.",
+  loginRateLimited: "Too many sign-in attempts. Please wait before trying again.",
+  refreshRateLimited:
+    "Too many session refresh attempts. Please wait before trying again.",
+  unavailable: "Sign-in is temporarily unavailable. Please try again shortly.",
+  internal: "Something went wrong. Please try again.",
+} as const;
+
+/** A response header the global filter must apply when it renders this error. */
+export type ApiErrorHeaders = Record<string, string>;
+
+/**
+ * Typed HTTP error carrying the shared error envelope.
+ *
+ * Services throw this instead of calling `res.status()`, so controllers stay
+ * thin and every failure travels through the same global filter.
+ */
+export class ApiException extends HttpException {
+  readonly body: ApiErrorBody;
+  readonly headers: ApiErrorHeaders | undefined;
+
+  constructor(
+    status: HttpStatus,
+    body: ApiErrorBody,
+    headers?: ApiErrorHeaders,
+  ) {
+    super(body, status);
+    this.body = body;
+    this.headers = headers;
+  }
+
+  static validation(requestId: string, issues: readonly FieldIssue[]): ApiException {
+    return new ApiException(
+      HttpStatus.BAD_REQUEST,
+      toValidationApiError(issues, requestId),
+    );
+  }
+
+  static of(
+    status: HttpStatus,
+    code: ApiErrorCode,
+    message: string,
+    requestId: string,
+    options: { details?: FieldIssue[]; headers?: ApiErrorHeaders } = {},
+  ): ApiException {
+    return new ApiException(
+      status,
+      createApiError(code, message, requestId, options.details),
+      options.headers,
+    );
+  }
+
+  /** 409: an account for these details already exists (or cannot be created). */
+  static duplicate(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.CONFLICT,
+      "CONFLICT",
+      REGISTRATION_MESSAGES.duplicate,
+      requestId,
+    );
+  }
+
+  static idempotencyConflict(
+    requestId: string,
+    reason: "REUSED" | "IN_PROGRESS",
+  ): ApiException {
+    return ApiException.of(
+      HttpStatus.CONFLICT,
+      "IDEMPOTENCY_CONFLICT",
+      reason === "REUSED"
+        ? REGISTRATION_MESSAGES.idempotencyReused
+        : REGISTRATION_MESSAGES.idempotencyInProgress,
+      requestId,
+      // A retry of an in-flight request may succeed as soon as the first one
+      // finishes; a reused key never will.
+      reason === "IN_PROGRESS" ? { headers: { "retry-after": "1" } } : {},
+    );
+  }
+
+  static rateLimited(
+    requestId: string,
+    retryAfterSeconds: number,
+    message: string = REGISTRATION_MESSAGES.rateLimited,
+  ): ApiException {
+    return ApiException.of(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "RATE_LIMITED",
+      message,
+      requestId,
+      {
+        headers: {
+          "retry-after": String(Math.max(1, Math.ceil(retryAfterSeconds))),
+        },
+      },
+    );
+  }
+
+  /** 503: a security control (the shared throttle store) is unavailable. */
+  static throttleUnavailable(
+    requestId: string,
+    message: string = REGISTRATION_MESSAGES.throttleUnavailable,
+  ): ApiException {
+    return ApiException.of(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "SERVICE_UNAVAILABLE",
+      message,
+      requestId,
+      { headers: { "retry-after": "5" } },
+    );
+  }
+
+  static internal(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "INTERNAL_ERROR",
+      REGISTRATION_MESSAGES.internal,
+      requestId,
+    );
+  }
+
+  /**
+   * 401 for any failed credential check: unknown address, wrong password and
+   * every other "could not sign you in" case share this body.
+   */
+  static invalidCredentials(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "INVALID_CREDENTIALS",
+      AUTH_MESSAGES.invalidCredentials,
+      requestId,
+    );
+  }
+
+  static emailNotVerified(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.FORBIDDEN,
+      "EMAIL_NOT_VERIFIED",
+      AUTH_MESSAGES.emailNotVerified,
+      requestId,
+    );
+  }
+
+  static accountSuspended(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.FORBIDDEN,
+      "ACCOUNT_SUSPENDED",
+      AUTH_MESSAGES.accountSuspended,
+      requestId,
+    );
+  }
+
+  static accountDisabled(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.FORBIDDEN,
+      "ACCOUNT_DISABLED",
+      AUTH_MESSAGES.accountDisabled,
+      requestId,
+    );
+  }
+
+  /** 401 when no usable session proof is present at all. */
+  static authenticationRequired(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "SESSION_INVALID",
+      AUTH_MESSAGES.authenticationRequired,
+      requestId,
+    );
+  }
+
+  static sessionInvalid(
+    requestId: string,
+    message: string = AUTH_MESSAGES.sessionInvalid,
+  ): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "SESSION_INVALID",
+      message,
+      requestId,
+    );
+  }
+
+  static tokenInvalid(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_INVALID",
+      AUTH_MESSAGES.tokenInvalid,
+      requestId,
+    );
+  }
+
+  static tokenExpired(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_EXPIRED",
+      AUTH_MESSAGES.tokenExpired,
+      requestId,
+    );
+  }
+
+  static tokenAlreadyConsumed(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_ALREADY_CONSUMED",
+      AUTH_MESSAGES.tokenConsumed,
+      requestId,
+    );
+  }
+
+  /**
+   * 409 for a replay that arrives inside the rotation grace window: it is
+   * almost certainly the same client double-submitting, so the session is kept
+   * and the client is told to retry with the token it already received.
+   */
+  static refreshInProgress(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.CONFLICT,
+      "TOKEN_ALREADY_CONSUMED",
+      AUTH_MESSAGES.tokenConsumed,
+      requestId,
+    );
+  }
+
+  /** 403 when the Origin allowlist or the CSRF double submit rejects a request. */
+  static securityCheckFailed(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.FORBIDDEN,
+      "FORBIDDEN",
+      AUTH_MESSAGES.csrfRejected,
+      requestId,
+    );
+  }
+}

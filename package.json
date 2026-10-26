@@ -1,1 +1,22 @@
-{"name":"learnpassport","private":true,"packageManager":"pnpm@9.15.9","scripts":{"dev:web":"pnpm --filter @learnpassport/web dev","dev:api":"pnpm --filter @learnpassport/api dev","dev:mobile":"pnpm --filter @learnpassport/mobile start","build":"pnpm -r --if-present build","typecheck":"pnpm -r --if-present typecheck","test":"pnpm -r --if-present test","lint":"pnpm -r --if-present lint","db:generate":"pnpm --filter @learnpassport/db db:generate","db:migrate":"pnpm --filter @learnpassport/db db:migrate"},"devDependencies":{"typescript":"^5.7.3"}}
+{
+  "name": "learnpassport",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev:web": "pnpm --filter @learnpassport/web dev",
+    "dev:api": "pnpm --filter @learnpassport/contracts build && pnpm --filter @learnpassport/api dev",
+    "dev:mobile": "pnpm --filter @learnpassport/mobile start",
+    "build": "pnpm --filter @learnpassport/contracts build && pnpm -r --if-present build",
+    "typecheck": "pnpm --filter @learnpassport/contracts build && pnpm -r --if-present typecheck",
+    "test": "pnpm --filter @learnpassport/contracts build && pnpm -r --if-present test",
+    "lint": "pnpm -r --if-present lint",
+    "db:generate": "pnpm --filter @learnpassport/db db:generate",
+    "db:migrate": "pnpm --filter @learnpassport/db db:migrate",
+    "db:deploy": "pnpm --filter @learnpassport/db db:deploy",
+    "db:status": "pnpm --filter @learnpassport/db db:status"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
+
