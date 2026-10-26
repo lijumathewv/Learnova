@@ -7,13 +7,433 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Foundation-only model.
-// Financial, consent, and teacher entities await approved contracts.
+// Phase 4.2.1 identity domain.
+//
+// Storage rules:
+// - Only Argon2id password hashes are stored (UserCredential), never plaintext.
+// - Only SHA-256 hex digests of session refresh tokens and verification/reset
+//   tokens are stored. Raw tokens never reach the database.
+// - Account status never proves teacher verification or guardian authorization.
+//
+// Invariants that Prisma cannot express (CHECK constraints, partial unique
+// indexes) are added as raw SQL inside the migration and documented in
+// docs/Phase4/IDENTITY_ARCHITECTURE.md.
+
+/// Account lifecycle. Do not use this enum as evidence of teacher verification
+/// or guardian consent.
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+/// Platform roles. ADMIN is provisioned by trusted administrative processes
+/// only; public registration may request STUDENT, TEACHER or PARENT.
+enum Role {
+  STUDENT
+  TEACHER
+  PARENT
+  ADMIN
+}
+
+enum RoleAssignmentSource {
+  SELF_REGISTRATION
+  ADMIN_PROVISIONING
+}
+
+enum PasswordHashAlgorithm {
+  ARGON2ID
+}
+
+enum SessionStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum SessionClientType {
+  WEB
+  MOBILE
+}
+
+enum SessionRevocationReason {
+  USER_LOGOUT
+  LOGOUT_ALL_DEVICES
+  PASSWORD_CHANGED
+  ADMIN_REVOKED
+  TOKEN_REUSE_DETECTED
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum TeacherVerificationStatus {
+  NOT_SUBMITTED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum TeacherApprovalStatus {
+  NOT_APPROVED
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum GuardianRelationshipStatus {
+  PENDING
+  ACTIVE
+  REVOKED
+  REJECTED
+}
+
+enum GuardianVerificationStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum GuardianConsentPurpose {
+  ACCOUNT_CREATION
+  AI_TUTORING
+  TEACHER_BOOKING
+}
+
+enum GuardianConsentStatus {
+  GRANTED
+  REVOKED
+  EXPIRED
+}
+
+enum AuditAction {
+  REGISTRATION_REQUESTED
+  EMAIL_VERIFICATION_REQUESTED
+  EMAIL_VERIFIED
+  LOGIN_SUCCEEDED
+  LOGIN_FAILED
+  LOGOUT_SUCCEEDED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  SESSION_REVOKED
+  ROLE_CHANGED
+  USER_STATUS_CHANGED
+  TEACHER_VERIFICATION_UPDATED
+  TEACHER_APPROVAL_UPDATED
+  GUARDIAN_LINK_VERIFIED
+  GUARDIAN_CONSENT_RECORDED
+  GUARDIAN_CONSENT_REVOKED
+}
 
 model User {
-  id        String   @id @default(uuid()) @db.Uuid
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Address as supplied (trimmed). Email is personal data: never log it raw.
+  email           String        @unique
+  /// Lower-cased, trimmed address used for all lookups and uniqueness checks.
+  normalizedEmail String        @unique
+  displayName     String
+  status          AccountStatus @default(PENDING_VERIFICATION)
+  emailVerifiedAt DateTime?
+  disabledAt      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // Never store raw passwords or unverified role claims here.
+  credential              UserCredential?
+  roles                   UserRole[]              @relation("RoleAssignments")
+  grantedRoles            UserRole[]              @relation("RoleGrantedBy")
+  sessions                AuthSession[]
+  authTokens              AuthToken[]
+  studentProfile          StudentProfile?
+  teacherProfile          TeacherProfile?
+  parentProfile           ParentProfile?
+  approvedTeacherProfiles TeacherProfile[]        @relation("TeacherApprovedBy")
+  recordedConsents        GuardianConsentRecord[] @relation("ConsentRecordedBy")
+  auditEvents             AuditEvent[]            @relation("AuditActor")
+  auditSubjects           AuditEvent[]            @relation("AuditSubject")
+
+  @@index([status])
+}
+
+/// Argon2id credential. The application must hash with Argon2id (library, not
+/// custom cryptography) before writing here; the migration rejects values that
+/// are not Argon2id encoded hashes.
+model UserCredential {
+  id                String                @id @default(uuid()) @db.Uuid
+  userId            String                @unique @db.Uuid
+  passwordHash      String
+  algorithm         PasswordHashAlgorithm @default(ARGON2ID)
+  /// Incremented on every password change. Sessions holding a lower version are
+  /// invalidated.
+  version           Int                   @default(1)
+  passwordChangedAt DateTime
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Normalized role assignment. The migration blocks ADMIN rows unless they come
+/// from ADMIN_PROVISIONING with a different granting administrator.
+model UserRole {
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @db.Uuid
+  role            Role
+  source          RoleAssignmentSource @default(SELF_REGISTRATION)
+  grantedAt       DateTime             @default(now())
+  grantedByUserId String?              @db.Uuid
+  revokedAt       DateTime?
+
+  user      User  @relation("RoleAssignments", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("RoleGrantedBy", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, role])
+  @@index([role])
+}
+
+model StudentProfile {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @db.Uuid
+  /// Class/grade 1-12. The migration enforces the range.
+  grade             Int
+  /// Learning language code chosen at registration (lower-case, e.g. "english").
+  preferredLanguage String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user                  User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guardianRelationships GuardianStudentRelationship[]
+  consents              GuardianConsentRecord[]
+
+  @@index([grade])
+}
+
+model ParentProfile {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user                  User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guardianRelationships GuardianStudentRelationship[]
+}
+
+/// Reference catalogue for subjects taught. Curriculum-specific catalogues are a
+/// later task; this table only normalizes teacher subject assignments.
+model Subject {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  title     String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  teacherSubjects TeacherSubject[]
+}
+
+model TeacherProfile {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  userId             String                    @unique @db.Uuid
+  introduction       String                    @db.Text
+  /// Years of teaching experience, 0-60 (migration enforces the range).
+  yearsOfExperience  Int
+  /// Identity/credential review. Independent of approvalStatus and of payments.
+  verificationStatus TeacherVerificationStatus @default(NOT_SUBMITTED)
+  /// Marketplace approval. The migration requires APPROVED verification, an
+  /// approving administrator and approvedAt before this can be APPROVED.
+  approvalStatus     TeacherApprovalStatus     @default(NOT_APPROVED)
+  submittedAt        DateTime?
+  verifiedAt         DateTime?
+  approvedAt         DateTime?
+  approvedByUserId   String?                   @db.Uuid
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  approvedBy User?               @relation("TeacherApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  subjects   TeacherSubject[]
+  classes    TeacherClassLevel[]
+  languages  TeacherLanguage[]
+
+  @@index([verificationStatus, approvalStatus])
+}
+
+model TeacherSubject {
+  id               String   @id @default(uuid()) @db.Uuid
+  teacherProfileId String   @db.Uuid
+  subjectId        String   @db.Uuid
+  createdAt        DateTime @default(now())
+
+  teacherProfile TeacherProfile @relation(fields: [teacherProfileId], references: [id], onDelete: Cascade)
+  subject        Subject        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@unique([teacherProfileId, subjectId])
+}
+
+model TeacherClassLevel {
+  id               String   @id @default(uuid()) @db.Uuid
+  teacherProfileId String   @db.Uuid
+  /// Class/grade 1-12 (migration enforces the range).
+  grade            Int
+  createdAt        DateTime @default(now())
+
+  teacherProfile TeacherProfile @relation(fields: [teacherProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherProfileId, grade])
+}
+
+model TeacherLanguage {
+  id               String   @id @default(uuid()) @db.Uuid
+  teacherProfileId String   @db.Uuid
+  languageCode     String
+  createdAt        DateTime @default(now())
+
+  teacherProfile TeacherProfile @relation(fields: [teacherProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherProfileId, languageCode])
+}
+
+/// Guardian link between a parent profile and a student profile. A link only
+/// grants access when status is ACTIVE, which the migration requires to be
+/// verified. Providing a student's email or id is never sufficient by itself.
+model GuardianStudentRelationship {
+  id                      String                     @id @default(uuid()) @db.Uuid
+  parentProfileId         String                     @db.Uuid
+  studentProfileId        String                     @db.Uuid
+  status                  GuardianRelationshipStatus @default(PENDING)
+  verificationStatus      GuardianVerificationStatus @default(UNVERIFIED)
+  /// Reference to the evidence reviewed by staff (never raw documents here).
+  verificationEvidenceRef String?
+  createdAt               DateTime                   @default(now())
+  updatedAt               DateTime                   @updatedAt
+  verifiedAt              DateTime?
+  revokedAt               DateTime?
+
+  parentProfile  ParentProfile           @relation(fields: [parentProfileId], references: [id], onDelete: Cascade)
+  studentProfile StudentProfile          @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+  consents       GuardianConsentRecord[]
+
+  @@unique([parentProfileId, studentProfileId])
+  @@index([studentProfileId, status])
+}
+
+/// Versioned guardian consent. Records are append-only in practice: revoke by
+/// setting status/revokedAt and inserting a new record; never edit history.
+model GuardianConsentRecord {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  guardianRelationshipId String                 @db.Uuid
+  /// Direct student reference for authorization checks. A database trigger keeps
+  /// it equal to the student of guardianRelationshipId.
+  studentProfileId       String                 @db.Uuid
+  purpose                GuardianConsentPurpose
+  /// Version of the consent text shown to the guardian (from agreed policy, not
+  /// invented by this phase).
+  policyVersion          String
+  status                 GuardianConsentStatus  @default(GRANTED)
+  recordedAt             DateTime               @default(now())
+  revokedAt              DateTime?
+  /// Reference to stored evidence (e.g. signed form id); never the evidence blob.
+  evidenceRef            String?
+  recordedByUserId       String?                @db.Uuid
+
+  relationship   GuardianStudentRelationship @relation(fields: [guardianRelationshipId], references: [id], onDelete: Restrict)
+  studentProfile StudentProfile              @relation(fields: [studentProfileId], references: [id], onDelete: Restrict)
+  recordedBy     User?                       @relation("ConsentRecordedBy", fields: [recordedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([guardianRelationshipId, purpose, status])
+  @@index([studentProfileId, purpose, status])
+}
+
+/// Server-side session record for web and mobile clients. Bearer/refresh tokens
+/// are never stored here; only hashed refresh-token digests live in
+/// SessionRefreshToken.
+model AuthSession {
+  id                String                   @id @default(uuid()) @db.Uuid
+  userId            String                   @db.Uuid
+  status            SessionStatus            @default(ACTIVE)
+  clientType        SessionClientType
+  /// Credential version at session creation; bumping UserCredential.version
+  /// invalidates every session with an older value.
+  credentialVersion Int                      @default(1)
+  createdAt         DateTime                 @default(now())
+  lastActivityAt    DateTime                 @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  revokedReason     SessionRevocationReason?
+  /// Minimal device metadata. IP addresses are stored only as hashes.
+  deviceLabel       String?
+  userAgent         String?
+  ipHash            String?
+
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens SessionRefreshToken[]
+
+  @@index([userId, status])
+  @@index([expiresAt])
+}
+
+/// Rotating refresh token chain. Only the SHA-256 hex digest is stored; a
+/// consumed token points at its replacement so replay can be detected.
+model SessionRefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  sessionId         String    @db.Uuid
+  /// SHA-256 hex digest (64 lower-case hex characters) of the raw token.
+  tokenHash         String    @unique
+  issuedAt          DateTime  @default(now())
+  expiresAt         DateTime
+  consumedAt        DateTime?
+  revokedAt         DateTime?
+  replacedByTokenId String?   @unique @db.Uuid
+
+  session    AuthSession          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  replacedBy SessionRefreshToken? @relation("RefreshTokenRotation", fields: [replacedByTokenId], references: [id], onDelete: SetNull)
+  replaces   SessionRefreshToken? @relation("RefreshTokenRotation")
+
+  @@index([sessionId, consumedAt])
+}
+
+/// Single-use email verification / password reset token. Only the SHA-256 hex
+/// digest is stored. A partial unique index allows at most one active token per
+/// user and purpose; consumption must be an atomic conditional update.
+model AuthToken {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @db.Uuid
+  purpose    AuthTokenPurpose
+  /// SHA-256 hex digest (64 lower-case hex characters) of the raw token.
+  tokenHash  String           @unique
+  createdAt  DateTime         @default(now())
+  expiresAt  DateTime
+  consumedAt DateTime?
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+}
+
+/// Security audit trail. Never store passwords, hashes, raw tokens or full
+/// personal data here: metadata is a redacted key/value map.
+model AuditEvent {
+  id            String      @id @default(uuid()) @db.Uuid
+  action        AuditAction
+  actorUserId   String?     @db.Uuid
+  subjectUserId String?     @db.Uuid
+  resourceType  String?
+  resourceId    String?
+  requestId     String?
+  ipHash        String?
+  metadata      Json?
+  createdAt     DateTime    @default(now())
+
+  actor   User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  subject User? @relation("AuditSubject", fields: [subjectUserId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt])
+  @@index([subjectUserId, createdAt])
+  @@index([createdAt])
 }
