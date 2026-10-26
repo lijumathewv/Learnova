@@ -5,8 +5,10 @@
   "scripts": {
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
     "db:validate": "prisma validate",
-    "test": "node --test --test-concurrency=1 \"tests/**/*.test.mjs\""
+    "test": "prisma generate && node --test --test-concurrency=1 \"tests/**/*.test.mjs\""
   },
   "dependencies": {
     "@prisma/client": "^6.0.0"

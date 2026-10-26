@@ -4,6 +4,9 @@
 // TEST_DATABASE_URL (for example learnpassport_test). They never touch the
 // development database implicitly, and they are skipped when the variable is
 // missing or points at a non-local host.
+//
+// Set REQUIRE_DATABASE_TESTS=1 (CI does) to turn that skip into a hard failure:
+// a required suite must never report success without running.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -35,6 +38,14 @@ function resolveSkipReason(rawUrl) {
 }
 
 export const skipReason = resolveSkipReason(process.env.TEST_DATABASE_URL);
+
+if (process.env.REQUIRE_DATABASE_TESTS === "1" && skipReason) {
+  throw new Error(
+    `Database integration tests are required but cannot run: ${skipReason}. ` +
+      "Point TEST_DATABASE_URL at a disposable local or CI database and apply " +
+      "migrations with `pnpm --filter @learnpassport/db db:deploy` first.",
+  );
+}
 
 export const prisma = skipReason
   ? null
