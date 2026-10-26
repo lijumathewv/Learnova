@@ -68,9 +68,23 @@ export interface MobileTokenPair {
   refreshTokenExpiresAt: string;
 }
 
+/**
+ * Phase 4.2.2 registration acknowledgement.
+ *
+ * The literal types are deliberate. This response is only sent when an account
+ * row exists; it cannot claim that a verification email was delivered, that a
+ * session exists or that the account is active. Phase 4.2.4 widens
+ * `verificationEmailSent` to `boolean` once the delivery handoff exists.
+ */
 export interface RegistrationAcceptedResponse {
   accepted: true;
   nextStep: "VERIFY_EMAIL";
+  /** Always `PENDING_VERIFICATION`; never `ACTIVE` straight after sign-up. */
+  accountStatus: "PENDING_VERIFICATION";
+  /** No cookie is set and no token is issued by registration. */
+  sessionCreated: false;
+  /** Email verification delivery is not implemented in Phase 4.2.2. */
+  verificationEmailSent: false;
 }
 
 export interface UserResponse {

@@ -106,7 +106,8 @@ test("every role in the enum has a permission entry", () => {
 
 test("auth routes are versioned under the existing API prefix", () => {
   assert.equal(AUTH_API_PREFIX, "/api/v1");
-  assert.equal(AUTH_ROUTES.length, 13);
+  // 13 contract routes from Phase 4.2.1 plus `auth.logout-all` (Phase 4.2.3).
+  assert.equal(AUTH_ROUTES.length, 14);
 
   for (const route of AUTH_ROUTES) {
     assert.equal(route.path.startsWith(`${AUTH_API_PREFIX}/auth`), true, route.id);
@@ -138,9 +139,23 @@ test("registration routes require idempotency and are public", () => {
 test("protected routes are marked authenticated", () => {
   assert.equal(findAuthRoute("auth.me").access, "AUTHENTICATED");
   assert.equal(findAuthRoute("auth.logout").access, "AUTHENTICATED");
+  assert.equal(findAuthRoute("auth.logout-all").access, "AUTHENTICATED");
   assert.equal(findAuthRoute("auth.sessions.list").access, "AUTHENTICATED");
   assert.equal(findAuthRoute("auth.sessions.revoke").access, "AUTHENTICATED");
   assert.equal(findAuthRoute("auth.sessions.revoke").path, "/api/v1/auth/sessions/:id");
+});
+
+test("login and refresh stay public and session-bound routes are POST", () => {
+  assert.equal(findAuthRoute("auth.login").access, "PUBLIC");
+  assert.equal(findAuthRoute("auth.refresh").access, "PUBLIC");
+  assert.equal(findAuthRoute("auth.login").method, "POST");
+  assert.equal(findAuthRoute("auth.refresh").method, "POST");
+  assert.equal(findAuthRoute("auth.logout-all").method, "POST");
+  assert.equal(
+    findAuthRoute("auth.logout-all").path,
+    "/api/v1/auth/logout-all",
+  );
+  assert.equal(findAuthRoute("auth.logout-all").responseContract, "LogoutResponse");
 });
 
 test("token consuming routes declare single-use idempotency", () => {

@@ -17,7 +17,11 @@ import type { ContractResult, FieldIssue } from "./errors";
  * re-run these checks and never trust a supplied role, status or user id.
  */
 
-export const MIN_PASSWORD_LENGTH = 8;
+/**
+ * Phase 4.2.2 raised the minimum from 8 to 12 code points. The web layer imports
+ * the same constant, so client hints and server errors cannot drift apart.
+ */
+export const MIN_PASSWORD_LENGTH = 12;
 /** Upper bound protects the future Argon2id hashing step from oversized input. */
 export const MAX_PASSWORD_LENGTH = 128;
 export const MIN_NAME_LENGTH = 2;
@@ -29,9 +33,16 @@ export const MAX_EXPERIENCE_YEARS = 60;
 /** Raw tokens are opaque; only the digest is stored. */
 export const MIN_TOKEN_LENGTH = 32;
 export const MAX_TOKEN_LENGTH = 512;
+/**
+ * `Idempotency-Key` bounds. The value is an opaque client-generated identifier:
+ * it is stored per route with a request fingerprint, never used as a secret.
+ */
+export const MIN_IDEMPOTENCY_KEY_LENGTH = 16;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]+$/;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -765,6 +776,35 @@ export function parseSessionIdParam(
   return isUuid(input)
     ? { ok: true, value: { sessionId: input } }
     : { ok: false, errors: [{ field: "id", message: "Session id must be a UUID." }] };
+}
+
+/**
+ * `Idempotency-Key` header for mutations the route registry marks `REQUIRED`.
+ *
+ * The key is an opaque client-chosen identifier with a bounded character set so
+ * it can be stored and indexed safely. Rejecting a malformed key is better than
+ * silently ignoring it: the client must know that no replay protection applied.
+ */
+export function parseIdempotencyKey(input: unknown): ContractResult<string> {
+  const key = typeof input === "string" ? input.trim() : "";
+
+  if (
+    key.length < MIN_IDEMPOTENCY_KEY_LENGTH ||
+    key.length > MAX_IDEMPOTENCY_KEY_LENGTH ||
+    !IDEMPOTENCY_KEY_PATTERN.test(key)
+  ) {
+    return {
+      ok: false,
+      errors: [
+        {
+          field: "Idempotency-Key",
+          message: `Send an Idempotency-Key header of ${MIN_IDEMPOTENCY_KEY_LENGTH}-${MAX_IDEMPOTENCY_KEY_LENGTH} characters (letters, digits, '.', '_', ':' or '-').`,
+        },
+      ],
+    };
+  }
+
+  return { ok: true, value: key };
 }
 
 

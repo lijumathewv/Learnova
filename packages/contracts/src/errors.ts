@@ -21,6 +21,12 @@ export const API_ERROR_CODES = [
   "CONFLICT",
   "IDEMPOTENCY_CONFLICT",
   "RATE_LIMITED",
+  /**
+   * A dependency the request cannot proceed without (for example the shared
+   * rate-limit store) is unavailable. Added in Phase 4.2.2 so a fail-closed
+   * security control is never reported as `INTERNAL_ERROR`.
+   */
+  "SERVICE_UNAVAILABLE",
   "INTERNAL_ERROR",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

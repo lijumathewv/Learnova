@@ -31,7 +31,9 @@ async function createSession(userId, overrides = {}) {
     data: {
       userId,
       clientType: "WEB",
-      expiresAt: minutesFromNow(60),
+      // Longer than every refresh token below, so the trigger added in Phase
+      // 4.2.3 (a token may not outlive its session) is satisfied.
+      expiresAt: minutesFromNow(120),
       ...overrides,
     },
   });
@@ -230,6 +232,25 @@ dbTest("refresh token digests are unique, hashed and rotatable", async () => {
     /SessionRefreshToken_tokenHash_key|Unique constraint/i,
   );
 
+  // Since Phase 4.2.3 a session holds at most one valid token at a time.
+  await expectDatabaseError(
+    prisma.sessionRefreshToken.create({
+      data: {
+        sessionId: session.id,
+        tokenHash: tokenHash(),
+        issuedAt,
+        expiresAt: minutesFromNow(60),
+      },
+    }),
+    /SessionRefreshToken_one_active_per_session_key|Unique constraint/i,
+  );
+
+  // Rotation order: consume the current token, insert its successor, then link.
+  await prisma.sessionRefreshToken.update({
+    where: { id: first.id },
+    data: { consumedAt: new Date() },
+  });
+
   const second = await prisma.sessionRefreshToken.create({
     data: {
       sessionId: session.id,
@@ -241,10 +262,11 @@ dbTest("refresh token digests are unique, hashed and rotatable", async () => {
 
   const rotated = await prisma.sessionRefreshToken.update({
     where: { id: first.id },
-    data: { consumedAt: new Date(), replacedByTokenId: second.id },
+    data: { replacedByTokenId: second.id },
   });
 
   assert.equal(rotated.replacedByTokenId, second.id);
+  assert.notEqual(second.id, first.id);
   await prisma.user.delete({ where: { id: user.id } });
 });
 

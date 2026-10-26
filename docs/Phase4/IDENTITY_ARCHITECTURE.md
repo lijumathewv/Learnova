@@ -282,7 +282,27 @@ usable leaves the database except to the client that requested it.
   `lastActivityAt` to `lastActiveAt` and formats every timestamp as an ISO
   string.
 - `AuthSession.expiresAt` is an absolute expiry; idle timeouts and token TTLs
-  are configuration, not schema, and are still pending approval (section 12).
+  are configuration, not schema.
+
+### 6.1 Implemented in Phase 4.2.3
+
+The values below are approved and running; the full behaviour, the exact cookie
+attributes and the tradeoffs are in `docs/Phase4/AUTH_SESSIONS.md`.
+
+- Access token: JWT `HS256`, 15 minutes, claims `sub`/`sid`/`jti`/`iss`/`aud`/
+  `iat`/`exp`/`typ`/`v` only, signed with `node:crypto` and rotated through
+  `AUTH_ACCESS_TOKEN_KEY_ID` + `AUTH_ACCESS_TOKEN_PREVIOUS_KEYS`.
+- Refresh token: 32 random bytes, 7 days, SHA-256 digest stored, rotated on every
+  use; a replay outside a 10 s concurrent-retry window revokes the session.
+- Absolute session lifetime: 30 days, never extended by a rotation.
+- Cookie names: `lp_access` (`HttpOnly`, `Path=/`), `lp_refresh` (`HttpOnly`,
+  `Path=/api/v1/auth`), `lp_csrf` (readable double-submit value). Host-only by
+  default, `Secure` in production, `SameSite=Lax`.
+- CSRF: strict `Origin` allowlist plus `x-csrf-token` double submit on every
+  cookie-authenticated unsafe request (`CsrfOriginGuard`, global).
+- The refresh-token invariants gained two database rules: a partial unique index
+  (one valid token per session) and a trigger (a token may not outlive its
+  session).
 
 Why server-side sessions: revocation must be immediate for suspension, password
 reset and token-reuse handling; the API also owns booking and credit mutations
@@ -491,15 +511,21 @@ pnpm --filter @learnpassport/db db:validate
 
 These are **not** decided here and must not be assumed by implementation:
 
-1. Access-token TTL, refresh-token TTL and absolute session lifetime values.
-2. Cookie names/domain strategy and CSRF mechanism for web clients.
+1. ~~Access-token TTL, refresh-token TTL and absolute session lifetime values.~~
+   **Decided in Phase 4.2.3**: 15 minutes / 7 days / 30 days, see
+   `docs/Phase4/AUTH_SESSIONS.md` section 10.
+2. ~~Cookie names/domain strategy and CSRF mechanism for web clients.~~
+   **Decided in Phase 4.2.3**: `lp_access`/`lp_refresh`/`lp_csrf`, host-only
+   cookies, strict `Origin` allowlist plus `x-csrf-token` double submit.
 3. Email provider, template copy and sending identity.
 4. Guardian-consent legal text, policy versioning owner, age thresholds and
    data-retention period after revocation.
 5. Evidence required for teacher verification, review SLA and who may approve.
 6. `AuditEvent` and `metadata` retention period, and whether audit rows are
    exported to an external sink.
-7. Rate-limit thresholds and lockout policy.
+7. ~~Rate-limit thresholds and lockout policy.~~ **Partially decided**: the
+   login/refresh buckets and their provisional defaults are implemented
+   (`AUTH_*` variables); whether a lockout is added is still open.
 8. Whether mobile refresh tokens are additionally bound to a device identifier.
 
 ## 15. Keeping this document true
