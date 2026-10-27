@@ -21,6 +21,7 @@ import {
   type RequestLike,
 } from "../common/request-context";
 import { PrismaService } from "../prisma/prisma.service";
+import { AccountEmailService } from "./account-email.service";
 import { PasswordService } from "./password.service";
 import { RegistrationAuditService } from "./registration-audit.service";
 import {
@@ -99,6 +100,11 @@ interface WriteAccountInput {
 /**
  * The single success body. Registration never returns a session, a token or an
  * active account: email verification (Phase 4.2.4) does that.
+ *
+ * `verificationEmailSent` stays `false` on purpose. Phase 4.2.4 queues the
+ * verification link through the durable outbox instead of sending it inline, and
+ * delivery is asynchronous and retried, so this response cannot honestly claim a
+ * send. The `EmailOutboxMessage` row is the source of truth for delivery.
  */
 const REGISTRATION_ACCEPTED_BODY: RegistrationAcceptedResponse = {
   accepted: true,
@@ -163,6 +169,7 @@ export class RegistrationService {
     private readonly audit: RegistrationAuditService,
     @Inject(RegistrationIdempotencyService)
     private readonly idempotency: RegistrationIdempotencyService,
+    @Inject(AccountEmailService) private readonly accountEmail: AccountEmailService,
   ) {
     this.proxyConfig = resolveTrustedProxyConfig();
   }
@@ -416,6 +423,15 @@ export class RegistrationService {
             guardianConsentAcknowledged: attempt.role === "STUDENT",
             subjectCount: subjectIds.length,
           },
+        });
+
+        // Phase 4.2.4: the verification link is queued in this transaction, so an
+        // email can never exist for an account that did not commit. Delivery is
+        // asynchronous (outbox worker), which is why the response still does not
+        // claim the mail was sent.
+        await this.accountEmail.queueVerificationEmail(tx, {
+          userId: user.id,
+          recipientEmail: attempt.email,
         });
 
         await this.idempotency.completeInTransaction(

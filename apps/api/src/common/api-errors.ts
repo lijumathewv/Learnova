@@ -55,6 +55,22 @@ export const AUTH_MESSAGES = {
   loginRateLimited: "Too many sign-in attempts. Please wait before trying again.",
   refreshRateLimited:
     "Too many session refresh attempts. Please wait before trying again.",
+  /** Phase 4.2.4: verification and recovery endpoints. */
+  verifyRateLimited:
+    "Too many verification attempts. Please wait before trying again.",
+  resendRateLimited:
+    "Too many verification emails were requested. Please wait before trying again.",
+  forgotRateLimited:
+    "Too many password reset requests. Please wait before trying again.",
+  resetRateLimited:
+    "Too many password reset attempts. Please wait before trying again.",
+  emailLinkInvalid: "This link is not valid any more. Request a new one.",
+  emailLinkExpired: "This link has expired. Request a new one.",
+  emailLinkUsed:
+    "This link has already been used. Sign in, or request a new link.",
+  emailVerified: "Your email address is verified. You can sign in now.",
+  passwordChanged:
+    "Your password has been changed. Sign in with your new password.",
   unavailable: "Sign-in is temporarily unavailable. Please try again shortly.",
   internal: "Something went wrong. Please try again.",
 } as const;
@@ -280,6 +296,48 @@ export class ApiException extends HttpException {
       HttpStatus.FORBIDDEN,
       "FORBIDDEN",
       AUTH_MESSAGES.csrfRejected,
+      requestId,
+    );
+  }
+
+  /**
+   * 401 for a verification or reset token that is not usable.
+   *
+   * These are deliberately separate from the session factories above: telling a
+   * user "your session ended" when they clicked an email link would be wrong,
+   * and the shared error codes keep the envelope stable for clients.
+   */
+  static emailLinkInvalid(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_INVALID",
+      AUTH_MESSAGES.emailLinkInvalid,
+      requestId,
+    );
+  }
+
+  /** 401 for a token that existed but is past `expiresAt`. */
+  static emailLinkExpired(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_EXPIRED",
+      AUTH_MESSAGES.emailLinkExpired,
+      requestId,
+    );
+  }
+
+  /**
+   * 401 for a token that was already consumed.
+   *
+   * Single use is enforced, so a second click of the same link fails loudly
+   * instead of silently verifying twice. A retried request with the same
+   * `Idempotency-Key` never reaches this path - it replays the first response.
+   */
+  static emailLinkAlreadyUsed(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_ALREADY_CONSUMED",
+      AUTH_MESSAGES.emailLinkUsed,
       requestId,
     );
   }

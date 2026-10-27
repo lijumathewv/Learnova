@@ -333,6 +333,14 @@ Teacher accounts become `ACTIVE` after email verification but remain
 `verificationStatus = NOT_SUBMITTED` / `approvalStatus = NOT_APPROVED`; they
 cannot be booked until an administrator approves them (section 9).
 
+**Implemented in Phase 4.2.4.** Points 1-5 above are live, with three additions
+that this section originally left open: the token + outbox row are written in the
+registration transaction (no email can exist for a rolled-back account), a
+verification token is also protected by a per-token throttle and by an
+`Idempotency-Key` replay, and a successful verification cancels any other queued
+verification mail for that account. See
+`docs/Phase4/EMAIL_VERIFICATION_PASSWORD_RECOVERY.md` §3.
+
 ## 8. Password reset
 
 1. `auth.forgot-password` always answers with the generic accepted message and
@@ -346,6 +354,14 @@ cannot be booked until an administrator approves them (section 9).
    suspended. Reactivation is an administrative action.
 5. The response is the generic accepted body; it never reveals whether the
    account existed.
+
+**Implemented in Phase 4.2.4**, with these clarifications: eligibility is
+"has a credential and is not `DISABLED`" (pending and suspended accounts may
+reset a password, because a reset changes no account status); the reset also
+revokes the account's other reset tokens, cancels the undelivered message that
+carried the consumed token and queues a `PASSWORD_CHANGED` security notice that
+contains no password and no link. See
+`docs/Phase4/EMAIL_VERIFICATION_PASSWORD_RECOVERY.md` §4.
 
 ## 9. Guardian consent and linking
 
@@ -517,7 +533,11 @@ These are **not** decided here and must not be assumed by implementation:
 2. ~~Cookie names/domain strategy and CSRF mechanism for web clients.~~
    **Decided in Phase 4.2.3**: `lp_access`/`lp_refresh`/`lp_csrf`, host-only
    cookies, strict `Origin` allowlist plus `x-csrf-token` double submit.
-3. Email provider, template copy and sending identity.
+3. Email provider, template copy and sending identity. **Partially decided in
+   Phase 4.2.4**: the template copy and the transport abstraction exist
+   (`EMAIL_TRANSPORT=console|http`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`), and
+   no provider, credential or paid plan has been chosen or committed. Selecting
+   and authorising a production provider is still open.
 4. Guardian-consent legal text, policy versioning owner, age thresholds and
    data-retention period after revocation.
 5. Evidence required for teacher verification, review SLA and who may approve.

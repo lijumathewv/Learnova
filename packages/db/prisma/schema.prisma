@@ -70,6 +70,28 @@ enum AuthTokenPurpose {
   PASSWORD_RESET
 }
 
+/// Phase 4.2.4 transactional-email vocabulary. The kind selects the template,
+/// not the recipient: a message always belongs to exactly one user.
+enum EmailMessageKind {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  /// Security notification after a completed reset. Never contains a password.
+  PASSWORD_CHANGED
+}
+
+/// Delivery state machine of an outbox message.
+///
+/// PENDING -> SENDING (claimed by one worker) -> SENT | PENDING (retry) | FAILED
+/// A message is CANCELLED when the token it carries is superseded or consumed
+/// before delivery, so a stale link is never mailed.
+enum EmailMessageStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
 enum TeacherVerificationStatus {
   NOT_SUBMITTED
   PENDING_REVIEW
@@ -122,6 +144,9 @@ enum AuditAction {
   REGISTRATION_DUPLICATE
   EMAIL_VERIFICATION_REQUESTED
   EMAIL_VERIFIED
+  /// Added in Phase 4.2.4: a new verification email was queued, revoking the
+  /// previous verification token and cancelling its undelivered message.
+  EMAIL_VERIFICATION_RESENT
   LOGIN_SUCCEEDED
   LOGIN_FAILED
   LOGOUT_SUCCEEDED
@@ -132,6 +157,9 @@ enum AuditAction {
   REFRESH_TOKEN_REUSE_DETECTED
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
+  /// Added in Phase 4.2.4: the outbox worker stopped trying - either the retry
+  /// budget was exhausted or the transport rejected the message permanently.
+  EMAIL_DELIVERY_FAILED
   SESSION_REVOKED
   ROLE_CHANGED
   USER_STATUS_CHANGED
@@ -162,6 +190,7 @@ model User {
   grantedRoles            UserRole[]              @relation("RoleGrantedBy")
   sessions                AuthSession[]
   authTokens              AuthToken[]
+  emailOutboxMessages     EmailOutboxMessage[]
   studentProfile          StudentProfile?
   teacherProfile          TeacherProfile?
   parentProfile           ParentProfile?
@@ -430,7 +459,72 @@ model AuthToken {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  outboxMessages EmailOutboxMessage[]
+
   @@index([userId, purpose, createdAt])
+}
+
+/// Durable email outbox (Phase 4.2.4).
+///
+/// A row is inserted in the same transaction as the state change it describes
+/// (registration, resend, password reset), so an email can never be delivered
+/// for a transaction that rolled back, and no email is sent before commit.
+///
+/// Concurrency: the worker claims a row with `FOR UPDATE SKIP LOCKED`, marks it
+/// `SENDING` and holds a lease (`lockedBy`/`lockExpiresAt`). A worker that dies
+/// loses the lease and the row becomes claimable again after the lease expires,
+/// so no message is stuck and two live workers never own one row.
+///
+/// Retention: `tokenSecret` is the only sensitive column. It is the raw token
+/// needed to build the link, and it is set to NULL as soon as the message
+/// reaches a terminal status. Completed rows are purged by the worker after
+/// `EMAIL_OUTBOX_RETENTION_HOURS` (default 72h), so no delivery history is kept
+/// longer than an operator needs to investigate a failure.
+model EmailOutboxMessage {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  kind   EmailMessageKind
+  /// Recipient resolved at queue time. Personal data: never logged, purged with
+  /// the row and removed by the `User` cascade.
+  recipientEmail String
+
+  /// The single-use token this message delivers. `ON DELETE SET NULL` keeps the
+  /// message row (and its delivery status) independent of token retention.
+  authTokenId String? @db.Uuid
+  /// Raw token used to build the link. NULL once the message is terminal.
+  tokenSecret String?
+
+  status EmailMessageStatus @default(PENDING)
+  /// Incremented by the claim statement, so a crash during a send still counts.
+  attempts    Int @default(0)
+  maxAttempts Int @default(5)
+
+  nextAttemptAt DateTime  @default(now())
+  lastAttemptAt DateTime?
+
+  lockedBy      String?
+  lockedAt      DateTime?
+  lockExpiresAt DateTime?
+
+  /// Short allowlisted code such as `PROVIDER_TIMEOUT`; never a message body,
+  /// a provider response or anything containing the recipient or the token.
+  lastErrorCode String?
+
+  sentAt      DateTime?
+  failedAt    DateTime?
+  cancelledAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  authToken AuthToken? @relation(fields: [authTokenId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextAttemptAt])
+  @@index([userId, kind, createdAt])
+  @@index([createdAt])
+  @@index([authTokenId])
 }
 
 /// Security audit trail. Never store passwords, hashes, raw tokens or full

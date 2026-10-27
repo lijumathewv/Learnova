@@ -323,6 +323,126 @@ Blockers: none functional. Commit, push, PR review and the Actions run require e
 Next task: unchanged from `PH4-02-04` - Phase 4.2.4 email-verification delivery and consumption (`auth.verify-email`, `auth.resend-verification`) on the existing `AuthToken` flow, then wiring `apps/web` to `login`/`refresh`/`me`/`logout`. Do not start 4.2.5 (RBAC) or 4.2.6 automatically.
 
 
+## PH4-02-06: Email verification, password recovery and account activation (Phase 4.2.4)
+
+Status: implemented and verified locally on `main` (uncommitted). No branch, commit,
+push or remote change was made. **Not verified on GitHub Actions** (private repo, no
+`gh`, anonymous API 404) and not deployed.
+
+Branch: `main` at `ce7a66f` (the Phase 4.2.3.1 stabilization commit). The working tree
+carries this phase only: 14 modified files (+630/-59) and 21 new files (4,902 lines).
+
+Scope:
+- `POST /api/v1/auth/verify-email` - consumes a single-use `EMAIL_VERIFICATION` token,
+  sets `emailVerifiedAt`, activates only a `PENDING_VERIFICATION` account, records
+  `EMAIL_VERIFIED`, opens no session.
+- `POST /api/v1/auth/resend-verification` - always `202` with the generic body; revokes
+  the previous token, cancels its undelivered message, queues a new one.
+- `POST /api/v1/auth/forgot-password` - always `202` with the generic body; queues a
+  30-minute `PASSWORD_RESET` link for an eligible account; sessions untouched.
+- `POST /api/v1/auth/reset-password` - Argon2id rehash, `UserCredential.version + 1`,
+  revokes every session and refresh token (`PASSWORD_CHANGED`), revokes other reset
+  tokens, queues a password-changed notice, never signs the user in.
+- Durable `EmailOutboxMessage` (claim with `FOR UPDATE SKIP LOCKED`, lease, bounded
+  exponential backoff, terminal handling, retention purge), a provider-neutral
+  `EmailTransport` (`console` no-send locally, `http` for a future provider) and
+  Learnova HTML + text templates for all three messages.
+- Redis-backed throttling for all four endpoints (8 new buckets), fail-closed `503`.
+- Registration now queues the verification link inside its own transaction.
+- `@learnpassport/contracts`: `WEB_AUTH_EMAIL_PATHS`, `EMAIL_TOKEN_QUERY_PARAM` and
+  `buildEmailLink`, so the mailer and the web routes cannot drift.
+
+Files added:
+- `packages/db/prisma/migrations/20261027180000_phase4_2_4_email_outbox/migration.sql`,
+  `packages/db/tests/identity-email-outbox.test.mjs`.
+- `packages/contracts/src/email.ts`, `packages/contracts/tests/email.test.mjs`.
+- `apps/api/src/email/{email.module,email-outbox.service,email-outbox.worker,email-token,email-templates,email-transport,email-audit.service}.ts`.
+- `apps/api/src/common/email-config.ts`.
+- `apps/api/src/auth/{account-email.service,auth-token.repository,verification.service,password-recovery.service,account-lifecycle,account-lifecycle.controller}.ts`.
+- `apps/api/tests/email-outbox.test.mjs`, `apps/api/tests/email-verification.test.mjs`.
+- `docs/Phase4/EMAIL_VERIFICATION_PASSWORD_RECOVERY.md`.
+
+Files changed: `packages/db/prisma/schema.prisma` (2 enums, 1 model, 2 audit actions),
+`packages/contracts/src/index.ts`,
+`apps/api/src/auth/{auth.module,registration.service,auth-audit.service,auth-rate-limit.service}.ts`,
+`apps/api/src/common/{auth-config,api-errors}.ts`, `apps/api/src/main.ts`,
+`apps/api/tests/{auth-api,registration-api}.test.mjs` (the production env set now includes
+email configuration; the registration assertion now expects the queued token + message),
+`docs/Phase4/IDENTITY_ARCHITECTURE.md` (§7, §8, §14 item 3), `.env.example`,
+`.gitignore` (`.mail/`).
+
+Commands run (repo root, Windows PowerShell, 2026-10-27) and actual results:
+- Baseline before any edit: `pnpm test` -> exit 0, contracts 42, db 35, web 30, api 96
+  (203 passing, 0 failed, 0 skipped), matching the Phase 4.2.3.1 reference counts.
+- Migration: `prisma migrate deploy` against the disposable `learnpassport_email_424`
+  -> "All migrations have been successfully applied" (5 migrations); `prisma validate`
+  -> "The schema at prisma\schema.prisma is valid". The development database was **not**
+  migrated or reset by this task (it still holds its 2 previously applied migrations).
+- `pnpm typecheck` -> exit 0, 8 projects `Done`.
+- `pnpm lint` -> exit 0, `apps/api` and `apps/web` `Done`, 0 errors, 0 warnings.
+- `pnpm test` with `REQUIRE_DATABASE_TESTS=1`,
+  `AUTH_TEST_REDIS_URL=redis://127.0.0.1:6379`, `REQUIRE_REDIS_TESTS=1` -> exit 0:
+  contracts **46**, db **43**, web **30**, api **135** = **254 passing, 0 failed,
+  0 skipped**.
+- `pnpm build` -> exit 0; `apps/api/dist/main.js` present; `apps/web`
+  "Compiled successfully in 7.0s".
+- Residue query on the disposable database after the full run -> `users 0, audit 0,
+  idempotency 0, outbox 0, auth tokens 0, sessions 0`. The API suites also assert their
+  own residue (`assertNoResidue`) and fail if a fixture survives.
+- Negative: `NODE_ENV=production` with `EMAIL_TRANSPORT=console` -> exit 1,
+  "EMAIL_TRANSPORT=console is not allowed when NODE_ENV=production: configure a real
+  transport (EMAIL_TRANSPORT=http)."
+- Negative: `NODE_ENV=production`, `EMAIL_TRANSPORT=http`, `https` endpoint, and
+  `LEARNOVA_WEB_URL=http://learnova.com` -> exit 1, "LEARNOVA_WEB_URL must use https
+  when NODE_ENV=production."
+- Positive start-up under `NODE_ENV=test` -> "Email outbox worker is off
+  (EMAIL_OUTBOX_WORKER_ENABLED does not enable it here)" and the bootstrap line reports
+  `email transport console, outbox worker off`; the four lifecycle routes were mapped.
+- The `redis unavailable` suite proves `503 SERVICE_UNAVAILABLE` with nothing consumed
+  when the throttle store cannot answer.
+- One real defect was found and fixed while wiring: `IdempotencyKey_scope_check` only
+  allowed `^auth\.[a-z0-9]+(\.[a-z0-9]+)*$`, so the registry scopes
+  `auth.verify-email` / `auth.reset-password` were rejected at runtime (500 for every
+  attempt). The constraint is widened to a superset in the new migration; no row is
+  rewritten.
+
+Not verified:
+- GitHub Actions conclusion and PR review state (no authenticated `gh`, private repo,
+  anonymous API 404). "CI is green" is not claimed.
+- No real email provider: the `http` transport has never been pointed at a live service
+  and no credential exists. Delivery is proven with a fake transport and the local
+  console transport only.
+- No deployment, TLS, or multi-instance run of the worker.
+
+Risks / follow-ups (detail in
+`docs/Phase4/EMAIL_VERIFICATION_PASSWORD_RECOVERY.md` §13):
+- Provider choice, template copy approval and sending-identity (SPF/DKIM) verification
+  are still open product decisions (`IDENTITY_ARCHITECTURE.md` §14 item 3). No paid
+  service, credential or SDK was added.
+- Delivery is at-least-once by nature; the provider receives an `idempotency-key` but
+  exactly-once is not claimed.
+- Residual timing signal on resend/forgot: identical bodies and statuses and both are
+  throttled, but the eligible branch writes rows.
+- The worker is in-process; a separate worker deployment is a configuration change away
+  but has not been operated.
+- `reset-password` does not clear the browser's stale cookies (the sessions behind them
+  are revoked).
+- No retention job yet for `AuthToken` or `IdempotencyKey`; the outbox purges itself.
+- The dev database still needs `pnpm db:migrate`, and `/verify-email`,
+  `/forgot-password`, `/reset-password` in `apps/web` are still not wired.
+
+Blocked decisions (unchanged, and not guessed):
+- Guardian-consent policy for minors (age thresholds, legal text, policy-version owner).
+  This phase follows the approved model: verification activates the account, consent
+  gates guardian-only permissions.
+- Email provider and sending identity.
+- Audit/email retention periods and whether audit rows are exported.
+
+Next task: wire `apps/web` (`/verify-email`, `/forgot-password`, `/reset-password`) to
+these four endpoints and replace their "not connected" notices, reusing the
+`AUTH_ROUTES` registry, the shared contracts and the existing `lp_csrf` double submit.
+Do not start Phase 4.2.5 (RBAC), 4.2.6 or the Python AI service automatically.
+
 ## Agent handoff template
 
 Task ID | Branch | Files changed | Commands run/results | Risks | Blocked decisions | Next step

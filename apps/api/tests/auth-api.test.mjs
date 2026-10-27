@@ -1816,6 +1816,14 @@ describe("authentication configuration at start-up", { skip: skipReason }, () =>
     REGISTRATION_RATE_LIMIT_STORE: "redis",
     REDIS_URL: "redis://127.0.0.1:6379",
     AUDIT_IP_HASH_SECRET: PRODUCTION_AUDIT_SECRET,
+    // Phase 4.2.4: a production deployment must also configure real email
+    // delivery. Without these the process refuses to start for an email reason,
+    // which would mask the audit-secret refusals asserted below.
+    EMAIL_TRANSPORT: "http",
+    EMAIL_HTTP_ENDPOINT: "https://mail.learnova.example/send",
+    EMAIL_PROVIDER_API_KEY: "test-provider-key",
+    EMAIL_FROM_ADDRESS: "no-reply@learnova.example",
+    LEARNOVA_WEB_URL: "https://learnova.com",
   };
 
   it("refuses to start without a signing secret", async () => {

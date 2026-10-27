@@ -102,6 +102,22 @@ export interface AuthRateLimitConfig {
   refreshIp: AuthRateLimitPolicy;
   /** Refresh attempts per refresh-token digest. */
   refreshToken: AuthRateLimitPolicy;
+  /** Verification-link consumption per client IP (Phase 4.2.4). */
+  verifyIp: AuthRateLimitPolicy;
+  /** Verification-link consumption per presented token digest. */
+  verifyToken: AuthRateLimitPolicy;
+  /** Resend-verification requests per client IP. */
+  resendIp: AuthRateLimitPolicy;
+  /** Resend-verification requests per normalized email digest. */
+  resendAccount: AuthRateLimitPolicy;
+  /** Forgot-password requests per client IP. */
+  forgotIp: AuthRateLimitPolicy;
+  /** Forgot-password requests per normalized email digest. */
+  forgotAccount: AuthRateLimitPolicy;
+  /** Reset-password attempts per client IP. */
+  resetIp: AuthRateLimitPolicy;
+  /** Reset-password attempts per presented token digest. */
+  resetToken: AuthRateLimitPolicy;
 }
 
 /**
@@ -449,6 +465,23 @@ export function resolveAuthRateLimitConfig(
   const windowSeconds = readInteger(env, "AUTH_RATE_LIMIT_WINDOW_SECONDS", 900, 60, 86_400);
   const loginBlockSeconds = readInteger(env, "AUTH_LOGIN_BLOCK_SECONDS", 900, 1, 86_400);
   const refreshBlockSeconds = readInteger(env, "AUTH_REFRESH_BLOCK_SECONDS", 300, 1, 86_400);
+  // Recovery endpoints are mail-sending or credential-changing, so their window
+  // is longer than the login window and their default quota is deliberately
+  // small: a legitimate user needs one or two links, not ten.
+  const recoveryWindowSeconds = readInteger(
+    env,
+    "AUTH_RECOVERY_WINDOW_SECONDS",
+    3_600,
+    60,
+    86_400,
+  );
+  const recoveryBlockSeconds = readInteger(
+    env,
+    "AUTH_RECOVERY_BLOCK_SECONDS",
+    900,
+    1,
+    86_400,
+  );
 
   return {
     store: storeValue,
@@ -474,6 +507,46 @@ export function resolveAuthRateLimitConfig(
       points: readInteger(env, "AUTH_REFRESH_POINTS", 30, 1, 10_000),
       windowSeconds,
       blockSeconds: refreshBlockSeconds,
+    },
+    verifyIp: {
+      points: readInteger(env, "AUTH_VERIFY_IP_POINTS", 30, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    verifyToken: {
+      points: readInteger(env, "AUTH_VERIFY_POINTS", 10, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    resendIp: {
+      points: readInteger(env, "AUTH_RESEND_IP_POINTS", 10, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    resendAccount: {
+      points: readInteger(env, "AUTH_RESEND_POINTS", 3, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    forgotIp: {
+      points: readInteger(env, "AUTH_FORGOT_IP_POINTS", 10, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    forgotAccount: {
+      points: readInteger(env, "AUTH_FORGOT_POINTS", 3, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    resetIp: {
+      points: readInteger(env, "AUTH_RESET_IP_POINTS", 20, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
+    },
+    resetToken: {
+      points: readInteger(env, "AUTH_RESET_POINTS", 10, 1, 10_000),
+      windowSeconds: recoveryWindowSeconds,
+      blockSeconds: recoveryBlockSeconds,
     },
   };
 }

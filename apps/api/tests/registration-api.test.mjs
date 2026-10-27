@@ -304,7 +304,49 @@ describe("registration endpoints", { skip: skipReason }, () => {
     assert.equal(user.studentProfile?.preferredLanguage, "english");
 
     assert.equal(await prisma.authSession.count({ where: { userId: user.id } }), 0);
-    assert.equal(await prisma.authToken.count({ where: { userId: user.id } }), 0);
+
+    // Phase 4.2.4: registration queues exactly one single-use verification token
+    // (digest only) and one durable outbox message. The raw token exists only on
+    // the outbox row, never in the response.
+    const tokens = await prisma.authToken.findMany({
+      where: { userId: user.id },
+      select: {
+        id: true,
+        purpose: true,
+        tokenHash: true,
+        consumedAt: true,
+        revokedAt: true,
+        expiresAt: true,
+      },
+    });
+
+    assert.equal(tokens.length, 1);
+    assert.equal(tokens[0].purpose, "EMAIL_VERIFICATION");
+    assert.match(tokens[0].tokenHash, /^[0-9a-f]{64}$/);
+    assert.equal(tokens[0].consumedAt, null);
+    assert.equal(tokens[0].revokedAt, null);
+    assert.ok(tokens[0].expiresAt.getTime() > Date.now());
+
+    const queued = await prisma.emailOutboxMessage.findMany({
+      where: { userId: user.id },
+      select: {
+        kind: true,
+        status: true,
+        attempts: true,
+        tokenSecret: true,
+        recipientEmail: true,
+        authTokenId: true,
+      },
+    });
+
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].kind, "EMAIL_VERIFICATION");
+    assert.equal(queued[0].status, "PENDING");
+    assert.equal(queued[0].attempts, 0);
+    assert.equal(queued[0].recipientEmail, email);
+    assert.match(queued[0].tokenSecret ?? "", /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(queued[0].authTokenId, tokens[0].id);
+    assert.doesNotMatch(JSON.stringify(body), new RegExp(queued[0].tokenSecret));
 
     const audit = await prisma.auditEvent.findFirst({
       where: { requestId, action: "REGISTRATION_REQUESTED" },

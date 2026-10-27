@@ -12,7 +12,15 @@ export type AuthAuditAction =
   | "SESSION_REFRESHED"
   | "REFRESH_TOKEN_REUSE_DETECTED"
   | "LOGOUT_SUCCEEDED"
-  | "SESSION_REVOKED";
+  | "SESSION_REVOKED"
+  /** Phase 4.2.4: a single-use verification token was consumed. */
+  | "EMAIL_VERIFIED"
+  /** Phase 4.2.4: a fresh verification link was queued. */
+  | "EMAIL_VERIFICATION_RESENT"
+  /** Phase 4.2.4: a reset link was queued for an eligible account. */
+  | "PASSWORD_RESET_REQUESTED"
+  /** Phase 4.2.4: the credential rotated and every session was revoked. */
+  | "PASSWORD_RESET_COMPLETED";
 
 export interface AuthAuditEvent {
   action: AuthAuditAction;
@@ -49,6 +57,14 @@ const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "accessTokenTtlSeconds",
   "sessionTtlSeconds",
   "reuseGraceApplied",
+  // Phase 4.2.4 account lifecycle.
+  "activated",
+  "previousStatus",
+  "ttlSeconds",
+  "revokedTokens",
+  "cancelledMessages",
+  "credentialVersion",
+  "notificationQueued",
 ]);
 
 /**
@@ -116,6 +132,9 @@ export class AuthAuditService {
 
     return {
       action: event.action,
+      // Self-service events name the subject as the actor: a null actor falls
+      // back to the subject, which is how "the account owner did this" is
+      // recorded (registration, by contrast, has no actor at all).
       actorUserId: event.actorUserId ?? subjectUserId,
       subjectUserId,
       // The database CHECK requires both or neither.

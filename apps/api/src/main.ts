@@ -7,6 +7,7 @@ import {
   AUTH_REFRESH_COOKIE_NAME,
 } from "@learnpassport/contracts";
 import { AuthConfigService } from "./auth/auth-config.service";
+import { resolveEmailConfig } from "./common/email-config";
 import { loadEnvironmentFile } from "./common/env-file";
 import { AppModule } from "./module";
 
@@ -59,6 +60,9 @@ async function bootstrap(): Promise<void> {
   // the process before the first request, not during one.
   const authConfig = app.get(AuthConfigService).config;
   const allowedOrigins = new Set(authConfig.allowedOrigins);
+  // Email configuration is validated before the first request too: a production
+  // deployment must not start with the no-send transport or an insecure link base.
+  const emailConfig = resolveEmailConfig();
 
   app.enableCors({
     origin: (
@@ -100,7 +104,9 @@ async function bootstrap(): Promise<void> {
     `LearnPassport API listening on http://localhost:${port}/api/v1 ` +
       `(access cookie ${AUTH_ACCESS_COOKIE_NAME}, refresh cookie ${AUTH_REFRESH_COOKIE_NAME}, ` +
       `access ttl ${authConfig.accessToken.ttlSeconds}s, session ttl ${authConfig.sessionTtlSeconds}s, ` +
-      `${authConfig.allowedOrigins.length} allowed origin(s))`,
+      `${authConfig.allowedOrigins.length} allowed origin(s), ` +
+      `email transport ${emailConfig.transport}, outbox worker ` +
+      `${emailConfig.outbox.workerEnabled ? "on" : "off"})`,
   );
 }
 

@@ -13,4 +13,7 @@ coverage/
 # Local build/debug logs. `tmp-build3.log` was committed before this rule existed.
 tmp-build*.log
 *.log
+# Rendered transactional email captured by the local console transport
+# (EMAIL_CONSOLE_OUTBOX_DIR). Each file contains a one-time link.
+.mail/
 
