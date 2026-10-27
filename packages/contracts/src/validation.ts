@@ -807,6 +807,173 @@ export function parseIdempotencyKey(input: unknown): ContractResult<string> {
   return { ok: true, value: key };
 }
 
+/* -------------------------------------------------------------------------- */
+/* Phase 4.2.5 protected profile endpoints                                    */
+/* -------------------------------------------------------------------------- */
+
+/** Fields a student may change through `PATCH /students/me`, and nothing else. */
+export const STUDENT_PROFILE_UPDATABLE_FIELDS = ["preferredLanguage"] as const;
+
+/** Fields a teacher may change through `PATCH /teachers/me`, and nothing else. */
+export const TEACHER_PROFILE_UPDATABLE_FIELDS = ["introduction", "yearsOfExperience"] as const;
+
+export interface UpdateStudentProfileRequest {
+  preferredLanguage: SupportedLanguage;
+}
+
+export interface UpdateTeacherProfileRequest {
+  introduction?: string;
+  yearsOfExperience?: number;
+}
+
+/**
+ * Rejects every field the endpoint does not own.
+ *
+ * This is the payload-side defence against privilege escalation: a body that
+ * tries to set `roles`, `status`, `userId`, `grade`, `verificationStatus` or
+ * `approvalStatus` is refused outright instead of being silently ignored, so a
+ * client cannot believe a change was applied when it was not.
+ */
+function rejectUnsupportedFields(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+  errors: FieldIssue[],
+): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      errors.push({
+        field: key,
+        message: "This field cannot be changed by this endpoint.",
+      });
+    }
+  }
+}
+
+function parsePreferredLanguage(
+  record: Record<string, unknown>,
+  errors: FieldIssue[],
+): SupportedLanguage | null {
+  const value = readString(record, "preferredLanguage");
+
+  if (!(SUPPORTED_LANGUAGES as readonly string[]).includes(value)) {
+    errors.push({
+      field: "preferredLanguage",
+      message: "Choose a supported learning language.",
+    });
+    return null;
+  }
+
+  return value as SupportedLanguage;
+}
+
+export function parseUpdateStudentProfileRequest(
+  input: unknown,
+): ContractResult<UpdateStudentProfileRequest> {
+  const { record, errors } = beginObject(input);
+
+  rejectUnsupportedFields(record, STUDENT_PROFILE_UPDATABLE_FIELDS, errors);
+
+  const preferredLanguage = parsePreferredLanguage(record, errors);
+
+  return errors.length > 0 || preferredLanguage === null
+    ? failed(errors)
+    : { ok: true, value: { preferredLanguage } };
+}
+
+export function parseUpdateTeacherProfileRequest(
+  input: unknown,
+): ContractResult<UpdateTeacherProfileRequest> {
+  const { record, errors } = beginObject(input);
+
+  rejectUnsupportedFields(record, TEACHER_PROFILE_UPDATABLE_FIELDS, errors);
+
+  const value: UpdateTeacherProfileRequest = {};
+
+  if (record.introduction !== undefined) {
+    const introduction = readString(record, "introduction");
+
+    if (
+      introduction.length < MIN_INTRODUCTION_LENGTH ||
+      introduction.length > MAX_INTRODUCTION_LENGTH
+    ) {
+      errors.push({
+        field: "introduction",
+        message: `Write ${MIN_INTRODUCTION_LENGTH}-${MAX_INTRODUCTION_LENGTH} characters.`,
+      });
+    } else {
+      value.introduction = introduction;
+    }
+  }
+
+  if (record.yearsOfExperience !== undefined) {
+    const years = parseIntegerInRange(record.yearsOfExperience, 0, MAX_EXPERIENCE_YEARS);
+
+    if (years === null) {
+      errors.push({
+        field: "yearsOfExperience",
+        message: `Enter a whole number of years between 0 and ${MAX_EXPERIENCE_YEARS}.`,
+      });
+    } else {
+      value.yearsOfExperience = years;
+    }
+  }
+
+  if (errors.length === 0 && Object.keys(value).length === 0) {
+    errors.push({
+      field: "body",
+      message: "Send at least one field to update.",
+    });
+  }
+
+  return errors.length > 0
+    ? failed(errors)
+    : { ok: true, value };
+}
+
+/** Path parameter for `GET /parents/me/students/:studentId`. */
+export function parseStudentIdParam(
+  input: unknown,
+): ContractResult<{ studentId: string }> {
+  return isUuid(input)
+    ? { ok: true, value: { studentId: input } }
+    : { ok: false, errors: [{ field: "studentId", message: "Student id must be a UUID." }] };
+}
+
+/**
+ * `?limit=` for the administrative audit read.
+ *
+ * A query value arrives as a string, and an out-of-range or non-numeric limit is
+ * an error rather than a silent clamp: a caller asking for 10 000 rows must learn
+ * that it did not get them.
+ */
+export function parseAuditEventLimit(
+  input: unknown,
+  fallback: number,
+  max: number,
+): ContractResult<number> {
+  if (input === undefined || input === null || input === "") {
+    return { ok: true, value: fallback };
+  }
+
+  const value = typeof input === "number" ? String(input) : input;
+
+  if (typeof value !== "string" || !/^\d{1,4}$/.test(value.trim())) {
+    return {
+      ok: false,
+      errors: [{ field: "limit", message: `limit must be a whole number between 1 and ${max}.` }],
+    };
+  }
+
+  const limit = Number(value.trim());
+
+  return limit >= 1 && limit <= max
+    ? { ok: true, value: limit }
+    : {
+        ok: false,
+        errors: [{ field: "limit", message: `limit must be a whole number between 1 and ${max}.` }],
+      };
+}
+
 
 
 

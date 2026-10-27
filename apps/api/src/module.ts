@@ -2,6 +2,7 @@ import { Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { AuthModule } from "./auth/auth.module";
 import { CsrfOriginGuard } from "./auth/csrf-origin.guard";
+import { AuthorizationModule } from "./authorization/authorization.module";
 import { ApiErrorFilter } from "./common/api-error.filter";
 import { RequestContextMiddleware } from "./common/request-context.middleware";
 import { HealthModule } from "./health/health.module";
@@ -20,7 +21,7 @@ import { PrismaModule } from "./prisma/prisma.module";
  * forgetting a decorator.
  */
 @Module({
-  imports: [PrismaModule, HealthModule, AuthModule],
+  imports: [PrismaModule, HealthModule, AuthModule, AuthorizationModule],
   providers: [
     { provide: APP_FILTER, useClass: ApiErrorFilter },
     { provide: APP_GUARD, useClass: CsrfOriginGuard },

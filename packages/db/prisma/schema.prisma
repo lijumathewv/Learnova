@@ -160,6 +160,12 @@ enum AuditAction {
   /// Added in Phase 4.2.4: the outbox worker stopped trying - either the retry
   /// budget was exhausted or the transport rejected the message permanently.
   EMAIL_DELIVERY_FAILED
+  /// Added in Phase 4.2.5: a security-sensitive authorization decision was
+  /// denied - an administrator-only action, a cross-account resource attempt or
+  /// a consent-gated guardian request. Ordinary role mismatches on a non
+  /// administrative route are deliberately not recorded, so a user who keeps
+  /// calling the wrong endpoint cannot amplify writes into this table.
+  AUTHORIZATION_DENIED
   SESSION_REVOKED
   ROLE_CHANGED
   USER_STATUS_CHANGED

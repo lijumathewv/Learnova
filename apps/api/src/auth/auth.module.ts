@@ -60,7 +60,15 @@ import { VerificationService } from "./verification.service";
     PasswordRecoveryService,
     AccessTokenGuard,
   ],
-  exports: [AccessTokenGuard, AuthUserService, SessionRepositoryService, AuthConfigService],
+  exports: [
+    AccessTokenGuard,
+    AuthUserService,
+    SessionRepositoryService,
+    AuthConfigService,
+    // Phase 4.2.5: the authorization layer records denials in the same
+    // append-only trail, so the audit service is shared instead of duplicated.
+    AuthAuditService,
+  ],
 })
 export class AuthModule {}
 

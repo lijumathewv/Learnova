@@ -10,10 +10,19 @@ test("API health route is defined", () => {
   assert.match(read("../src/health/health.controller.ts"), /@Controller\("health"\)/);
 });
 
-test("application root wires Prisma, health, registration and the error filter", () => {
+test("application root wires Prisma, health, registration, authorization and the error filter", () => {
   const source = read("../src/module.ts");
 
-  assert.match(source, /imports: \[PrismaModule, HealthModule, AuthModule\]/);
+  assert.match(
+    source,
+    /imports: \[PrismaModule, HealthModule, AuthModule, AuthorizationModule\]/,
+  );
+  // Phase 4.2.5: the protected profile and audit controllers live in their own
+  // module, so a new protected surface is registered in one place.
+  assert.match(
+    source,
+    /import \{ AuthorizationModule \} from "\.\/authorization\/authorization\.module"/,
+  );
   assert.match(source, /provide: APP_FILTER, useClass: ApiErrorFilter/);
   // Phase 4.2.3: every unsafe request passes the Origin allowlist and, when it is
   // cookie-authenticated, the CSRF double submit.

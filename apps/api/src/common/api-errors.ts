@@ -1,8 +1,10 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
 import type { ApiErrorBody, ApiErrorCode, FieldIssue } from "@learnpassport/contracts";
 import {
+  AUTHORIZATION_ERROR_MESSAGE,
   createApiError,
   GENERIC_AUTH_ERROR_MESSAGE,
+  RESOURCE_NOT_FOUND_MESSAGE,
   toValidationApiError,
 } from "@learnpassport/contracts";
 
@@ -340,5 +342,34 @@ export class ApiException extends HttpException {
       AUTH_MESSAGES.emailLinkUsed,
       requestId,
     );
+  }
+
+  /**
+   * 403 for an authenticated caller who may not perform this action
+   * (Phase 4.2.5).
+   *
+   * The body is identical whether the caller lacks the role, the permission, the
+   * account state or the resource relationship, so a denial cannot be used to
+   * probe other accounts.
+   */
+  static forbidden(
+    requestId: string,
+    message: string = AUTHORIZATION_ERROR_MESSAGE,
+  ): ApiException {
+    return ApiException.of(HttpStatus.FORBIDDEN, "FORBIDDEN", message, requestId);
+  }
+
+  /**
+   * 404 for a record the caller may not address.
+   *
+   * Resource-level checks answer "not found" rather than "forbidden" when the
+   * caller has no relationship to the record, so the response cannot be used to
+   * confirm that an unrelated id exists.
+   */
+  static notFound(
+    requestId: string,
+    message: string = RESOURCE_NOT_FOUND_MESSAGE,
+  ): ApiException {
+    return ApiException.of(HttpStatus.NOT_FOUND, "NOT_FOUND", message, requestId);
   }
 }

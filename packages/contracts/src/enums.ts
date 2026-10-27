@@ -111,21 +111,61 @@ export const SUBJECT_CODES = [
 ] as const;
 export type SubjectCode = (typeof SUBJECT_CODES)[number];
 
-export type Permission =
-  | "profile:self:read"
-  | "student:ai:use"
-  | "teacher:booking:create"
-  | "teacher:profile:update"
-  | "teacher:availability:manage"
-  | "teacher:earnings:read"
-  | "guardian:link:request"
-  | "guardian:consent:record"
-  | "student:progress:read:linked"
-  | "admin:users:read"
-  | "admin:users:disable"
-  | "admin:roles:grant"
-  | "admin:teacher:review"
-  | "admin:audit:read";
+/**
+ * Permission identifiers.
+ *
+ * A permission answers "may this role attempt this action at all?". It is never
+ * sufficient on its own: routes that touch a specific record also run a
+ * resource-level check (ownership, guardianship, consent) in the API. Identifiers
+ * marked `reserved` below are declared so the vocabulary is stable, but no route
+ * enforces them yet because the resource they would gate does not exist.
+ */
+export const PERMISSIONS = [
+  /** Read the caller's own profile (student, parent, teacher or admin). */
+  "profile:self:read",
+  /** Update the caller's own profile through a supported, allowlisted field set. */
+  "profile:self:update",
+  /** Reserved: student learning workspace (no learning resource exists yet). */
+  "student:learning:read:self",
+  /** Reserved: student learning workspace mutations. */
+  "student:learning:manage:self",
+  /** Reserved: AI tutor sessions arrive with the Phase 4.3 service. */
+  "student:ai:use",
+  /** Reserved: booking flow (Phase 4.4). */
+  "teacher:booking:create",
+  "teacher:profile:update",
+  /** Reserved: availability calendar. */
+  "teacher:availability:manage",
+  /** Reserved: earnings and payouts. */
+  "teacher:earnings:read",
+  /** Reserved: teacher-owned resources (subjects, classes, materials). */
+  "teacher:resources:read:own",
+  /** Reserved: teacher-owned resource mutations. */
+  "teacher:resources:manage:own",
+  /** Reserved: guardian link creation flow. */
+  "guardian:link:request",
+  /** Reserved: guardian consent capture flow. */
+  "guardian:consent:record",
+  /** Reserved: linked student progress reporting. */
+  "student:progress:read:linked",
+  /** Read the limited profile of a linked student, subject to consent. */
+  "guardian:student:read:linked",
+  /** Reserved: guard-editable parts of a linked student's record. */
+  "guardian:student:manage:linked",
+  "admin:users:read",
+  /** Reserved: administrative user mutations. */
+  "admin:users:manage",
+  /** Reserved: account suspension. */
+  "admin:users:disable",
+  /** Reserved: administrative role provisioning. */
+  "admin:roles:grant",
+  /** Reserved: teacher verification and approval review. */
+  "admin:teacher:review",
+  /** Read the redacted audit trail. */
+  "admin:audit:read",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
 
 /**
  * Coarse role capabilities. Resource-level authorization (ownership,
@@ -133,22 +173,38 @@ export type Permission =
  * matrix only answers "may this role attempt the action at all?".
  */
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
-  STUDENT: ["profile:self:read", "student:ai:use", "teacher:booking:create"],
+  STUDENT: [
+    "profile:self:read",
+    "profile:self:update",
+    "student:learning:read:self",
+    "student:learning:manage:self",
+    "student:ai:use",
+    "teacher:booking:create",
+  ],
   TEACHER: [
     "profile:self:read",
+    "profile:self:update",
     "teacher:profile:update",
     "teacher:availability:manage",
     "teacher:earnings:read",
+    "teacher:resources:read:own",
+    "teacher:resources:manage:own",
   ],
   PARENT: [
     "profile:self:read",
+    "profile:self:update",
     "guardian:link:request",
     "guardian:consent:record",
     "student:progress:read:linked",
+    "guardian:student:read:linked",
+    "guardian:student:manage:linked",
   ],
   ADMIN: [
     "profile:self:read",
+    "profile:self:update",
+    /** Never granted by registration; see `PUBLIC_REGISTRATION_ROLES`. */
     "admin:users:read",
+    "admin:users:manage",
     "admin:users:disable",
     "admin:roles:grant",
     "admin:teacher:review",
@@ -165,6 +221,10 @@ export function isPublicRegistrationRole(value: unknown): value is PublicRegistr
     typeof value === "string" &&
     (PUBLIC_REGISTRATION_ROLES as readonly string[]).includes(value)
   );
+}
+
+export function isPermission(value: unknown): value is Permission {
+  return typeof value === "string" && (PERMISSIONS as readonly string[]).includes(value);
 }
 
 /**

@@ -443,7 +443,159 @@ these four endpoints and replace their "not connected" notices, reusing the
 `AUTH_ROUTES` registry, the shared contracts and the existing `lp_csrf` double submit.
 Do not start Phase 4.2.5 (RBAC), 4.2.6 or the Python AI service automatically.
 
+## PH4-02-07: Centralized RBAC and resource-level authorization (Phase 4.2.5)
+
+Status: implemented and verified locally (typecheck, lint, 38 new integration tests,
+the full `apps/api` suite, and a post-run residue query). One additive migration.
+Branch: work is in the `main` working tree, uncommitted. Create
+`feat/phase-4-2-5-rbac-authorization` and open a single PR for this task.
+
+Scope:
+- Contract vocabulary in `@learnpassport/contracts`: `PERMISSIONS` +
+  `ROLE_PERMISSIONS` + `resolvePermissions`, `AUTHORIZATION_DENIAL_REASONS`,
+  `GUARDIAN_STUDENT_ACTIONS` + `GUARDIAN_ACTION_CONSENT`,
+  `resolveGuardianAccessDecision` / `isActiveGuardianRelationship`,
+  `AUTHORIZATION_ROUTES` (8 entries, each with role + permission + resource check)
+  and `findAuthorizationRoute`.
+- Response contracts and serializers: `StudentSelfProfile`, `TeacherSelfProfile`,
+  `ParentSelfProfile`, `GuardianLinkSummary`, `GuardianStudentProfile`,
+  `AdminAuditEvent` - explicit key allowlists, no account data.
+- Request parsers: `parseUpdateStudentProfileRequest`,
+  `parseUpdateTeacherProfileRequest` (rejects any field outside the updatable set),
+  `parseStudentIdParam`, `parseAuditEventLimit`.
+- API pipeline: `AccessTokenGuard` -> `AccountEligibilityGuard` -> `RolesGuard` ->
+  `PermissionsGuard` -> handler -> `ResourceAuthorizationService`. Roles, status
+  and verification are read from PostgreSQL once per request and memoized on the
+  request (`AuthorizationContextService`).
+- Resource checks: own profile by session `userId` (no id in any request body);
+  guardian access by the caller's own `ParentProfile` + unique
+  `(parentProfileId, studentProfileId)` relationship + contract consent rules.
+- Four protected controllers: `GET/PATCH /students/me`, `GET/PATCH /teachers/me`,
+  `GET /parents/me`, `GET /parents/me/students`, `GET /parents/me/students/:studentId`,
+  `GET /admin/audit-events`.
+- Denial audit: `AuditAction.AUTHORIZATION_DENIED`, metadata limited to
+  `denialReason`, `reason`, `routeId`, `clientType`, `requiredRole`,
+  `requiredPermission`, `consentPurpose` - no target id, path, email or IP.
+- `AuthorizationModule` wired into `AppModule`; `AuthModule` exports
+  `AuthAuditService` so the authorization trail is the same append-only table.
+
+Out of scope (unchanged by design):
+- No guardian-link request/verify/revoke workflow, no consent capture, no consent
+  expiry or retention policy, no teacher verification/approval workflow, no admin
+  user management, no learning/booking/AI/earnings resources, no pricing, refunds,
+  payouts or app-store billing. No client (web/mobile) integration. No new tables,
+  no permission table, no rewrite of any Phase 4.2.1-4.2.4 object.
+
+Files added:
+- `apps/api/src/authorization/**` (module, context + audit services, three guards,
+  decorators/metadata, `protected-route-id`, resource-authorization/profile/guardian/
+  admin-audit services, four controllers).
+- `apps/api/tests/authorization-api.test.mjs` (38 tests, 8 suites).
+- `packages/contracts/src/authorization.ts`, `admin.ts`; additions to `enums.ts`,
+  `errors.ts`, `profiles.ts`, `validation.ts`, `index.ts`.
+- `packages/db/prisma/migrations/20261028090000_phase4_2_5_authorization_audit/migration.sql`
+  (`ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'AUTHORIZATION_DENIED'`).
+- `docs/Phase4/RBAC_AUTHORIZATION.md` (15 sections).
+
+Files changed:
+- `apps/api/src/auth/auth-audit.service.ts` (new action + metadata allowlist keys),
+  `apps/api/src/auth/auth.module.ts` (export `AuthAuditService`),
+  `apps/api/src/auth/access-token.guard.ts`, `apps/api/src/auth/csrf-origin.guard.ts`
+  (reused by the new pipeline), `apps/api/src/common/api-errors.ts`
+  (`forbidden`/`notFound` factories), `apps/api/src/module.ts`,
+  `packages/db/prisma/schema.prisma`.
+- `apps/api/tests/foundation.test.mjs`: the module-graph guard now expects
+  `AuthorizationModule`. The previous assertion encoded the pre-4.2.5 import list and
+  failed as soon as the module was wired, which is what it is for.
+
+Rules the implementation enforces (all covered by tests):
+- A token carries no roles, permissions, status or verification; revoking or granting
+  a `UserRole` row changes the next request, with no re-login.
+- Revoked session, expired session, deleted account and moved credential version all
+  answer `401 SESSION_INVALID`; the stale session is revoked lazily with
+  `PASSWORD_CHANGED`.
+- Suspended/disabled/unverified accounts are refused before any role is named.
+- Every role, permission, profile and relationship denial answers one identical
+  `403` body; a missing/unrelated relationship answers `404` with the same body as an
+  unknown id, so `:studentId` cannot be used to probe for existing students.
+- A pending or revoked link is refused even when a `GRANTED` consent row is on file;
+  an active link without usable consent is refused with `CONSENT_REQUIRED`; email
+  verification never substitutes for guardian consent.
+- `PATCH /teachers/me` rejects `verificationStatus`/`approvalStatus` with a `400`
+  that names the field, and the row is unchanged afterwards.
+- Self-service role mismatches and validation failures are not audited, so a caller
+  cannot amplify writes into the append-only table.
+
+Verification (Windows/PowerShell; database `learnpassport_email_424` with
+migrations 4.2.1 through 4.2.5 applied):
+- `$env:TEST_DATABASE_URL=<learnpassport_email_424>; $env:REQUIRE_DATABASE_TESTS=1;
+  node --import tsx --test tests/authorization-api.test.mjs` -> PASS (exit 0). 38
+  tests, 38 pass, 0 fail, 0 skipped, ~17 s. Covers the missing/malformed bearer,
+  claim-free tokens, suspended/disabled/unverified accounts, revoked sessions,
+  credential-version invalidation, role revoked and granted after sign-in, own-profile
+  reads and allowlisted updates, refused `grade`/language/verification/approval
+  fields, role isolation, multi-role accounts, guardian link listing, linked-student
+  read, absent/revoked consent, pending/revoked link, unlinked-vs-unknown id IDOR,
+  malformed `studentId`, another parent's child, the redacted admin audit page, the
+  bounded `limit`, an audited non-administrator denial, and registry coverage.
+- `$env:TEST_DATABASE_URL=<learnpassport_email_424>; $env:REQUIRE_DATABASE_TESTS=1;
+  $env:REQUIRE_REDIS_TESTS=1; pnpm --filter @learnpassport/api test` -> PASS (exit 0).
+  173 tests, 173 pass, 0 fail, 0 skipped, ~54 s (registration, login/sessions, email
+  outbox, authorization and the Redis throttle suites).
+- `pnpm --filter @learnpassport/api typecheck` -> exit 0.
+- `pnpm --filter @learnpassport/api lint` -> exit 0.
+- Post-run residue query on the run tag -> `users 0, audit 0, relationships 0,
+  consents 0`. The suite's own `after` hook re-counts the ids it deleted and fails if
+  anything survives.
+- Negative check (unchanged contract, re-confirmed by the earlier phases):
+  `REQUIRE_DATABASE_TESTS=1` without `TEST_DATABASE_URL` fails instead of skipping.
+
+Not verified:
+- GitHub Actions conclusion and PR review state (private repository, no authenticated
+  `gh` here). "CI is green" is not claimed.
+- No deployed environment, no load test, and no run against a database containing
+  production-scale audit volume (the admin read has no cursor pagination yet).
+
+
+Risks / follow-ups (detail in `docs/Phase4/RBAC_AUTHORIZATION.md` §13):
+- The consent purpose -> guardian action mapping is provisional: `READ_LINKED_PROFILE`
+  and `READ_LINKED_PROGRESS` require `ACCOUNT_CREATION` because it is the only agreed
+  purpose. It fails closed, but it is not a signed-off policy.
+- `GuardianConsentRecord` has no expiry column, so "no longer granted" is expressed as
+  a revoked row. No retention field was invented; consent purposes, policy versions and
+  age thresholds still need legal sign-off.
+- There is no guardian-link or consent workflow, so every link/consent row in tests is
+  written with Prisma. Production cannot create one until that task ships - the
+  endpoints correctly return `403`/`404` for every parent in the meantime.
+- No teacher verification/approval workflow: a teacher may use self-service while
+  `NOT_SUBMITTED`/`NOT_APPROVED`, and those fields are read-only through the API.
+- `PERMISSION_REQUIRED` audit rows are unreachable today (permissions derive from roles
+  and `ADMIN` holds `admin:audit:read`); the branch exists for narrower future grants.
+- The audit write is best-effort: a denial during a database incident may not be
+  recorded. Denying still wins over allowing, but the trail is not guaranteed complete.
+- No per-route rate limit on the four protected surfaces (session and CSRF guards
+  still apply), and the admin audit read has `?limit=` only - no cursor, no filters.
+- Two discovered schema constraints shaped the tests instead of being worked around:
+  `User_active_requires_verification_check` (so "unverified but ACTIVE" is not
+  representable) and `UserRole_admin_provisioning_check` (so the ADMIN fixture is
+  provisioned by a different account).
+
+Blocked decisions (unchanged, and not guessed):
+- Guardian-consent policy for minors: consent purposes, policy text/version owner, age
+  thresholds and retention. The implementation follows the approved model -
+  verification activates the account, consent gates guardian-only permissions - and
+  refuses everything it cannot prove.
+- Teacher verification and marketplace approval workflow (who reviews, what evidence,
+  and whether self-service depends on approval).
+- Whether audit rows are exported and for how long they are retained.
+
+Next task: Phase 4.2.6 as scoped by the product owner. Recommended first step is the
+guardian-link/consent capture workflow, because it is the one blocker between this
+authorization layer and a real parent being able to read a linked student. Do not start
+Phase 4.3 (AI service) or the web/mobile integration of these endpoints automatically.
+
 ## Agent handoff template
 
 Task ID | Branch | Files changed | Commands run/results | Risks | Blocked decisions | Next step
+
 

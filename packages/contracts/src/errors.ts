@@ -59,6 +59,18 @@ export const GENERIC_AUTH_ERROR_MESSAGE =
 export const GENERIC_EMAIL_ACCEPTED_MESSAGE =
   "If an account matches that email address, we have sent the next step.";
 
+/**
+ * Authorization failures (Phase 4.2.5).
+ *
+ * One message for every denied action: the caller learns that they may not do
+ * this, never which record exists, who owns it or what the missing relationship
+ * is. `NOT_FOUND` uses the same principle for records the caller may not see.
+ */
+export const AUTHORIZATION_ERROR_MESSAGE =
+  "You do not have permission to perform this action.";
+
+export const RESOURCE_NOT_FOUND_MESSAGE = "The requested resource was not found.";
+
 export function createApiError(
   code: ApiErrorCode,
   message: string,

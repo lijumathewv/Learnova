@@ -20,7 +20,16 @@ export type AuthAuditAction =
   /** Phase 4.2.4: a reset link was queued for an eligible account. */
   | "PASSWORD_RESET_REQUESTED"
   /** Phase 4.2.4: the credential rotated and every session was revoked. */
-  | "PASSWORD_RESET_COMPLETED";
+  | "PASSWORD_RESET_COMPLETED"
+  /**
+   * Phase 4.2.5: a security-sensitive authorization decision was refused.
+   *
+   * Written only for administrator-only endpoints, cross-account resource
+   * attempts and consent-gated guardian requests. Metadata carries the fixed
+   * `denialReason` code plus the route id, never the attempted record id.
+   */
+  | "AUTHORIZATION_DENIED";
+
 
 export interface AuthAuditEvent {
   action: AuthAuditAction;
@@ -65,7 +74,14 @@ const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "cancelledMessages",
   "credentialVersion",
   "notificationQueued",
+  // Phase 4.2.5 authorization denials. Only fixed vocabulary values: the denial
+  // reason, the route id and the public role or permission names.
+  "denialReason",
+  "requiredRole",
+  "requiredPermission",
+  "consentPurpose",
 ]);
+
 
 /**
  * Append-only authentication audit trail.
