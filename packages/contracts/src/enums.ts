@@ -142,10 +142,16 @@ export const PERMISSIONS = [
   "teacher:resources:read:own",
   /** Reserved: teacher-owned resource mutations. */
   "teacher:resources:manage:own",
-  /** Reserved: guardian link creation flow. */
+  /** Open a guardian-link invitation for a child (Phase 4.2.5.1). */
   "guardian:link:request",
-  /** Reserved: guardian consent capture flow. */
+  /** Redeem a guardian-link invitation from the student's own account. */
+  "guardian:link:confirm",
+  /** Revoke the caller's own guardian link. */
+  "guardian:link:revoke",
+  /** Record guardian consent for an approved policy version. */
   "guardian:consent:record",
+  /** Withdraw a guardian's own recorded consent. */
+  "guardian:consent:revoke",
   /** Reserved: linked student progress reporting. */
   "student:progress:read:linked",
   /** Read the limited profile of a linked student, subject to consent. */
@@ -180,6 +186,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     "student:learning:manage:self",
     "student:ai:use",
     "teacher:booking:create",
+    /** Redeeming a parent's invitation is the student's own act. */
+    "guardian:link:confirm",
   ],
   TEACHER: [
     "profile:self:read",
@@ -194,7 +202,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     "profile:self:read",
     "profile:self:update",
     "guardian:link:request",
+    "guardian:link:revoke",
     "guardian:consent:record",
+    "guardian:consent:revoke",
     "student:progress:read:linked",
     "guardian:student:read:linked",
     "guardian:student:manage:linked",

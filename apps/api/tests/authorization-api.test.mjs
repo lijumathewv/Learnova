@@ -1428,7 +1428,13 @@ describe("protected routes and resource authorization", { skip: skipReason }, ()
   describe("route registry coverage", () => {
     /** `AUTHORIZATION_ROUTES` paths include the API prefix; the client adds it. */
     const mountedPath = (path) =>
-      path.replace(/^\/api\/v1\//, "").replace(":studentId", randomUUID());
+      path
+        .replace(/^\/api\/v1\//, "")
+        .replace(":studentId", randomUUID())
+        // Phase 4.2.5.1 params: a real UUID and a real purpose keep the request at
+        // the guard stage instead of failing validation.
+        .replace(":requestId", randomUUID())
+        .replace(":purpose", "ACCOUNT_CREATION");
 
     it("mounts every registered route behind the authorization pipeline", async () => {
       // An account with no roles must be refused by every entry. A 404 or a 405

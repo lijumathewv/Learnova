@@ -1,12 +1,20 @@
 import {
+  GUARDIAN_CONSENT_PURPOSES,
   MAX_GRADE,
   MIN_GRADE,
   SUPPORTED_LANGUAGES,
   SUBJECT_CODES,
+  type GuardianConsentPurpose,
   type SessionClientType,
   type SubjectCode,
   type SupportedLanguage,
 } from "./enums";
+import {
+  CONSENT_POLICY_VERSION_PATTERN,
+  GUARDIAN_LINK_CHALLENGE_PATTERN,
+  MAX_CONSENT_POLICY_VERSION_LENGTH,
+  MIN_CONSENT_POLICY_VERSION_LENGTH,
+} from "./guardian-linking";
 import type { ContractResult, FieldIssue } from "./errors";
 
 /**
@@ -976,4 +984,160 @@ export function parseAuditEventLimit(
 
 
 
+
+
+/* -------------------------------------------------------------------------- */
+/* Phase 4.2.5.1 guardian-link invitations and consent capture                */
+/* -------------------------------------------------------------------------- */
+
+/** Body for `POST /api/v1/guardian-links/challenges/consume`. */
+export interface GuardianChallengeConsumeRequest {
+  /** The 43-character base64url secret the parent received exactly once. */
+  challenge: string;
+}
+
+/**
+ * Body for `POST /api/v1/parents/me/students/:studentId/consents`.
+ *
+ * `granted` must be the literal `true`. A missing, `false` or truthy-but-not-true
+ * value is refused, so a pre-checked form control or an accidental default can
+ * never be mistaken for an explicit consent act.
+ */
+export interface GuardianConsentGrantRequest {
+  purpose: GuardianConsentPurpose;
+  /** Reference to an *approved* consent text version. Never invented here. */
+  policyVersion: string;
+  granted: true;
+}
+
+/**
+ * Fields a consent request may not set.
+ *
+ * Status, relationship, student and recording-actor columns are decided by the
+ * server from the authenticated caller and its own relationship rows. Accepting
+ * any of them would be consent forgery.
+ */
+export const CONSENT_FORBIDDEN_FIELDS = [
+  "id",
+  "status",
+  "relationshipId",
+  "guardianRelationshipId",
+  "studentProfileId",
+  "studentId",
+  "recordedByUserId",
+  "recordedAt",
+  "revokedAt",
+  "evidenceRef",
+] as const;
+
+const CONSENT_ALLOWED_FIELDS = ["purpose", "policyVersion", "granted"] as const;
+
+/**
+ * Validates the invitation secret *shape* only.
+ *
+ * Shape validation happens before hashing so a malformed value never reaches the
+ * database or a Redis key. A well-formed but wrong secret is indistinguishable
+ * from an unknown one to the caller.
+ */
+export function parseGuardianChallengeConsumeRequest(
+  input: unknown,
+): ContractResult<GuardianChallengeConsumeRequest> {
+  const { record, errors } = beginObject(input);
+  const challenge = record.challenge;
+
+  if (typeof challenge !== "string" || !GUARDIAN_LINK_CHALLENGE_PATTERN.test(challenge)) {
+    errors.push({
+      field: "challenge",
+      message: "Send the invitation code exactly as you received it.",
+    });
+
+    return failed(errors);
+  }
+
+  return errors.length > 0 ? failed(errors) : { ok: true, value: { challenge } };
+}
+
+export function parseGuardianConsentGrantRequest(
+  input: unknown,
+): ContractResult<GuardianConsentGrantRequest> {
+  const { record, errors } = beginObject(input);
+
+  for (const field of CONSENT_FORBIDDEN_FIELDS) {
+    if (field in record) {
+      errors.push({
+        field,
+        message: "This field cannot be set by a consent request.",
+      });
+    }
+  }
+
+  rejectUnsupportedFields(record, CONSENT_ALLOWED_FIELDS, errors);
+
+  const purpose = readString(record, "purpose");
+
+  if (!(GUARDIAN_CONSENT_PURPOSES as readonly string[]).includes(purpose)) {
+    errors.push({ field: "purpose", message: "Choose a supported consent purpose." });
+  }
+
+  const policyVersion = readString(record, "policyVersion");
+
+  if (
+    policyVersion.length < MIN_CONSENT_POLICY_VERSION_LENGTH ||
+    policyVersion.length > MAX_CONSENT_POLICY_VERSION_LENGTH ||
+    !CONSENT_POLICY_VERSION_PATTERN.test(policyVersion)
+  ) {
+    errors.push({
+      field: "policyVersion",
+      message: `Send the approved policy version (${MIN_CONSENT_POLICY_VERSION_LENGTH}-${MAX_CONSENT_POLICY_VERSION_LENGTH} characters).`,
+    });
+  }
+
+  if (record.granted !== true) {
+    errors.push({
+      field: "granted",
+      message: "Consent must be granted explicitly.",
+    });
+  }
+
+  return errors.length > 0
+    ? failed(errors)
+    : {
+        ok: true,
+        value: {
+          purpose: purpose as GuardianConsentPurpose,
+          policyVersion,
+          granted: true,
+        },
+      };
+}
+
+/** Path parameter for `GET|DELETE /guardian-links/requests/:requestId`. */
+export function parseLinkRequestIdParam(
+  input: unknown,
+): ContractResult<{ requestId: string }> {
+  return isUuid(input)
+    ? { ok: true, value: { requestId: input } }
+    : {
+        ok: false,
+        errors: [{ field: "requestId", message: "Invitation id must be a UUID." }],
+      };
+}
+
+/**
+ * Path parameter for `DELETE /parents/me/students/:studentId/consents/:purpose`.
+ *
+ * Only the three purposes the schema defines are accepted; an unknown value is a
+ * validation error rather than an empty result.
+ */
+export function parseConsentPurposeParam(
+  input: unknown,
+): ContractResult<{ purpose: GuardianConsentPurpose }> {
+  return typeof input === "string" &&
+    (GUARDIAN_CONSENT_PURPOSES as readonly string[]).includes(input)
+    ? { ok: true, value: { purpose: input as GuardianConsentPurpose } }
+    : {
+        ok: false,
+        errors: [{ field: "purpose", message: "Choose a supported consent purpose." }],
+      };
+}
 

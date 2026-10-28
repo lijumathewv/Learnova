@@ -133,6 +133,21 @@ enum GuardianConsentStatus {
   EXPIRED
 }
 
+/// Lifecycle of one guardian-link invitation (Phase 4.2.5.1).
+///
+/// PENDING -> CONSUMED (a student account presented the secret)
+/// PENDING -> CANCELLED (superseded by a newer invitation, or cancelled by the parent)
+/// PENDING -> EXPIRED (the challenge lifetime elapsed)
+///
+/// There is no transition back to PENDING: a consumed, cancelled or expired secret
+/// can never be replayed, and a new invitation always issues a new secret.
+enum GuardianLinkRequestStatus {
+  PENDING
+  CONSUMED
+  CANCELLED
+  EXPIRED
+}
+
 enum AuditAction {
   REGISTRATION_REQUESTED
   /// Added in Phase 4.2.2: a registration was refused for a policy, validation,
@@ -174,6 +189,18 @@ enum AuditAction {
   GUARDIAN_LINK_VERIFIED
   GUARDIAN_CONSENT_RECORDED
   GUARDIAN_CONSENT_REVOKED
+  /// Added in Phase 4.2.5.1: a parent opened a guardian-link invitation. Metadata
+  /// carries the resulting request status only - never the secret or the digest.
+  GUARDIAN_LINK_REQUESTED
+  /// Added in Phase 4.2.5.1: an invitation was cancelled by its parent or
+  /// superseded by a newer one, so its secret can no longer be redeemed.
+  GUARDIAN_LINK_REQUEST_CANCELLED
+  /// Added in Phase 4.2.5.1: a student account presented the invitation secret.
+  /// This proves control of an account, never legal guardianship.
+  GUARDIAN_LINK_CHALLENGE_CONSUMED
+  /// Added in Phase 4.2.5.1: a parent revoked their own guardian link. Consent
+  /// rows are left untouched: a revoked relationship is not a consent withdrawal.
+  GUARDIAN_LINK_REVOKED
 }
 
 model User {
@@ -202,6 +229,10 @@ model User {
   parentProfile           ParentProfile?
   approvedTeacherProfiles TeacherProfile[]        @relation("TeacherApprovedBy")
   recordedConsents        GuardianConsentRecord[] @relation("ConsentRecordedBy")
+  /// Phase 4.2.5.1 guardian-link invitations this account opened.
+  guardianLinkRequestsRequested GuardianLinkRequest[]  @relation("GuardianLinkRequestedBy")
+  /// Phase 4.2.5.1 guardian-link invitations this account redeemed.
+  guardianLinkRequestsConsumed  GuardianLinkRequest[]  @relation("GuardianLinkConsumedBy")
   auditEvents             AuditEvent[]            @relation("AuditActor")
   auditSubjects           AuditEvent[]            @relation("AuditSubject")
 
@@ -269,6 +300,8 @@ model ParentProfile {
 
   user                  User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
   guardianRelationships GuardianStudentRelationship[]
+  /// Phase 4.2.5.1 invitations issued by this parent.
+  guardianLinkRequests  GuardianLinkRequest[]
 }
 
 /// Reference catalogue for subjects taught. Curriculum-specific catalogues are a
@@ -364,6 +397,8 @@ model GuardianStudentRelationship {
   parentProfile  ParentProfile           @relation(fields: [parentProfileId], references: [id], onDelete: Cascade)
   studentProfile StudentProfile          @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
   consents       GuardianConsentRecord[]
+  /// Invitations that were redeemed into this relationship (Phase 4.2.5.1).
+  linkRequests   GuardianLinkRequest[]
 
   @@unique([parentProfileId, studentProfileId])
   @@index([studentProfileId, status])
@@ -394,6 +429,73 @@ model GuardianConsentRecord {
 
   @@index([guardianRelationshipId, purpose, status])
   @@index([studentProfileId, purpose, status])
+}
+
+/// One guardian-link invitation (Phase 4.2.5.1).
+///
+/// A parent creates the invitation, receives the raw secret once, and conveys it
+/// to their child out of band; an authenticated student account redeems it through
+/// `POST /api/v1/guardian-links/challenges/consume`. Only the SHA-256 hex digest of
+/// the secret is stored (`challengeHash`, enforced by a migration CHECK), so a
+/// database read cannot be replayed as an invitation.
+///
+/// The invitation deliberately names **no** student. Naming one would turn the
+/// create endpoint into an enumeration oracle ("does this child have an account?")
+/// and would let an unrelated adult probe minors' accounts. The relationship is
+/// therefore created only when a student redeems the secret, and it starts
+/// `PENDING` / `PENDING_REVIEW`: control of an account is not legal guardianship.
+///
+/// A consumed invitation can never be reused (single-use claim inside one
+/// transaction), and at most one invitation per parent is `PENDING` at a time
+/// (partial unique index), so a superseded secret stops working the moment a newer
+/// one is issued.
+model GuardianLinkRequest {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// The parent the link would be granted to. Never a client-supplied value.
+  parentProfileId String @db.Uuid
+  /// The authenticated account that opened the invitation (audit trail).
+  requestedByUserId String @db.Uuid
+  /// The student account that redeemed it; NULL while PENDING.
+  consumedByUserId String? @db.Uuid
+
+  status GuardianLinkRequestStatus @default(PENDING)
+
+  /// SHA-256 hex digest (64 lower-case hex characters) of the 256-bit secret.
+  challengeHash      String   @unique
+  /// Absolute lifetime of the secret; redemption is compared against the database
+  /// clock so two API instances cannot disagree about expiry.
+  challengeExpiresAt DateTime
+  /// Redemption attempts. Bounded by `maxAttempts`; the shared throttle is the
+  /// primary brute-force control, this counter bounds a single secret.
+  attempts    Int @default(0)
+  maxAttempts Int @default(5)
+
+  consumedAt  DateTime?
+  cancelledAt DateTime?
+
+  /// Set when the secret was redeemed, so the request can never be redirected to a
+  /// different relationship later. `ON DELETE SET NULL` keeps the invitation record
+  /// (and its audit value) when a relationship is deleted; the migration therefore
+  /// allows a CONSUMED row without this reference.
+  ///
+  /// Deliberately not unique: a parent may legitimately re-invite the same child (for
+  /// example after an earlier invitation lapsed), and each redeemed invitation is its
+  /// own piece of history pointing at the one relationship it produced. Single use is
+  /// enforced by `challengeHash`, not here.
+  relationshipId String? @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  parentProfile ParentProfile               @relation(fields: [parentProfileId], references: [id], onDelete: Cascade)
+  requestedBy   User                        @relation("GuardianLinkRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Cascade)
+  consumedBy    User?                       @relation("GuardianLinkConsumedBy", fields: [consumedByUserId], references: [id], onDelete: SetNull)
+  relationship  GuardianStudentRelationship? @relation(fields: [relationshipId], references: [id], onDelete: SetNull)
+
+  @@index([parentProfileId, status, createdAt])
+  @@index([status, challengeExpiresAt])
+  @@index([relationshipId])
 }
 
 /// Server-side session record for web and mobile clients. Bearer/refresh tokens

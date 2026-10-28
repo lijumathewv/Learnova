@@ -6,6 +6,7 @@ import {
   type Permission,
   type Role,
 } from "./enums";
+import type { RouteIdempotency } from "./routes";
 
 /**
  * Authorization vocabulary (Phase 4.2.5).
@@ -51,6 +52,11 @@ export const AUTHORIZATION_DENIAL_REASONS = [
   "RELATIONSHIP_NOT_ACTIVE",
   /** The relationship is active but the required consent is absent or invalid. */
   "CONSENT_REQUIRED",
+  /**
+   * Consent was requested but no approved consent policy version is configured
+   * (Phase 4.2.5.1). The system fails closed: nothing is recorded.
+   */
+  "CONSENT_POLICY_UNAVAILABLE",
 ] as const;
 
 export type AuthorizationDenialReason = (typeof AUTHORIZATION_DENIAL_REASONS)[number];
@@ -150,6 +156,12 @@ export function isGrantedConsent(
  * Order matters: relationship first (is there a valid link at all?), then the
  * consent purpose the action needs. Email verification is never accepted as
  * consent, and a missing consent record never implies one.
+ *
+ * Consent rows are append-only, so one purpose can have several rows over time
+ * (granted, withdrawn, granted again after a fresh explicit act). The action is
+ * allowed when **any** row for the purpose is currently usable and denied when none
+ * is - a withdrawn row can never authorize, and an earlier grant cannot hide a later
+ * withdrawal.
  */
 export function resolveGuardianAccessDecision(input: {
   relationship: GuardianRelationshipFacts | null | undefined;
@@ -167,9 +179,11 @@ export function resolveGuardianAccessDecision(input: {
     return { allowed: false, reason: "RELATIONSHIP_NOT_ACTIVE", requiredPurpose };
   }
 
-  const consent = input.consents.find((entry) => entry.purpose === requiredPurpose);
+  const usableConsent = input.consents.some(
+    (entry) => entry.purpose === requiredPurpose && isGrantedConsent(entry, input.now),
+  );
 
-  if (!isGrantedConsent(consent, input.now)) {
+  if (!usableConsent) {
     return { allowed: false, reason: "CONSENT_REQUIRED", requiredPurpose };
   }
 
@@ -177,10 +191,20 @@ export function resolveGuardianAccessDecision(input: {
 }
 
 /** Methods used by the protected route registry. */
-export type ProtectedHttpMethod = "GET" | "PATCH";
+export type ProtectedHttpMethod = "GET" | "PATCH" | "POST" | "DELETE";
 
-/** How the handler proves the caller may touch the specific record. */
-export type ResourceCheckKind = "NONE" | "OWN_PROFILE" | "GUARDIAN_STUDENT";
+/**
+ * How the handler proves the caller may touch the specific record.
+ *
+ * `GUARDIAN_REQUEST` is the Phase 4.2.5.1 addition: the invitation row must belong
+ * to the caller's own `ParentProfile`, so a parent cannot read or cancel somebody
+ * else's invitation.
+ */
+export type ResourceCheckKind =
+  | "NONE"
+  | "OWN_PROFILE"
+  | "GUARDIAN_STUDENT"
+  | "GUARDIAN_REQUEST";
 
 export interface AuthorizationRouteDefinition {
   /** Stable route id, also used as the audit `routeId`. */
@@ -196,6 +220,13 @@ export interface AuthorizationRouteDefinition {
   permission: Permission;
   /** Resource-level check the handler runs after the guards allow the call. */
   resourceCheck: ResourceCheckKind;
+  /**
+   * `Idempotency-Key` expectation, matching `AUTH_ROUTES`. Absent means `NONE`,
+   * which is what the Phase 4.2.5 read and self-service routes are. The
+   * Phase 4.2.5.1 mutations state it explicitly: a retried invitation redemption
+   * is exactly the double-submit the ledger exists for.
+   */
+  idempotency?: RouteIdempotency;
   summary: string;
 }
 
@@ -286,6 +317,100 @@ export const AUTHORIZATION_ROUTES = [
     permission: "admin:audit:read",
     resourceCheck: "NONE",
     summary: "Read the most recent redacted audit events.",
+  },
+  /* ---------------------------------------------------------------------- */
+  /* Phase 4.2.5.1 guardian-link invitations, consent and revocation          */
+  /* ---------------------------------------------------------------------- */
+  {
+    id: "guardian-links.requests.create",
+    method: "POST",
+    path: "/api/v1/guardian-links/requests",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:link:request",
+    resourceCheck: "OWN_PROFILE",
+    /**
+     * Deliberately outside the idempotency ledger: the response is the only place
+     * the raw challenge appears, and the ledger persists response bodies. A repeat
+     * call supersedes the previous invitation in one transaction, so a double
+     * submit leaves exactly one redeemable secret either way.
+     */
+    idempotency: "NONE",
+    summary: "Open a guardian-link invitation and return its single-use secret.",
+  },
+  {
+    id: "guardian-links.requests.read",
+    method: "GET",
+    path: "/api/v1/guardian-links/requests/:requestId",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:link:request",
+    resourceCheck: "GUARDIAN_REQUEST",
+    idempotency: "NONE",
+    summary: "Read the caller's own invitation state. Never returns the secret.",
+  },
+  {
+    id: "guardian-links.requests.cancel",
+    method: "DELETE",
+    path: "/api/v1/guardian-links/requests/:requestId",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:link:request",
+    resourceCheck: "GUARDIAN_REQUEST",
+    idempotency: "NONE",
+    summary: "Cancel the caller's own pending invitation, invalidating its secret.",
+  },
+  {
+    id: "guardian-links.challenges.consume",
+    method: "POST",
+    path: "/api/v1/guardian-links/challenges/consume",
+    access: "AUTHENTICATED",
+    roles: ["STUDENT"],
+    permission: "guardian:link:confirm",
+    resourceCheck: "OWN_PROFILE",
+    /**
+     * Required: a retried redemption must replay the first response instead of
+     * reporting a failure for work that already committed. The ledger scope is
+     * bound to the caller's user id (see `GuardianChallengeService`), so the
+     * replay can only ever return this actor's own outcome.
+     */
+    idempotency: "REQUIRED",
+    summary:
+      "Redeem an invitation secret from the student's own account; the link stays pending verification.",
+  },
+  {
+    id: "parents.me.students.revoke",
+    method: "DELETE",
+    path: "/api/v1/parents/me/students/:studentId",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:link:revoke",
+    resourceCheck: "GUARDIAN_STUDENT",
+    idempotency: "NONE",
+    summary: "Revoke the caller's own guardian link. Consent rows are left intact.",
+  },
+  {
+    id: "parents.me.students.consents.grant",
+    method: "POST",
+    path: "/api/v1/parents/me/students/:studentId/consents",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:consent:record",
+    resourceCheck: "GUARDIAN_STUDENT",
+    idempotency: "NONE",
+    summary:
+      "Record explicit consent for one purpose and an approved policy version. Fails closed when no policy is configured.",
+  },
+  {
+    id: "parents.me.students.consents.revoke",
+    method: "DELETE",
+    path: "/api/v1/parents/me/students/:studentId/consents/:purpose",
+    access: "AUTHENTICATED",
+    roles: ["PARENT"],
+    permission: "guardian:consent:revoke",
+    resourceCheck: "GUARDIAN_STUDENT",
+    idempotency: "NONE",
+    summary: "Withdraw the caller's own consent for one purpose. History is preserved.",
   },
 ] as const satisfies readonly AuthorizationRouteDefinition[];
 

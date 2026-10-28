@@ -68,6 +68,10 @@ import { VerificationService } from "./verification.service";
     // Phase 4.2.5: the authorization layer records denials in the same
     // append-only trail, so the audit service is shared instead of duplicated.
     AuthAuditService,
+    // Phase 4.2.5.1: the durable idempotency ledger is route-agnostic - it is keyed
+    // by (scope, key) and knows nothing about registration - so the guardian
+    // challenge redemption reuses it instead of adding a second mechanism.
+    RegistrationIdempotencyService,
   ],
 })
 export class AuthModule {}

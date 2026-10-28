@@ -77,6 +77,34 @@ export const AUTH_MESSAGES = {
   internal: "Something went wrong. Please try again.",
 } as const;
 
+/**
+ * Guardrail messages for the guardian-link workflow (Phase 4.2.5.1).
+ *
+ * Every message is client-safe and non-disclosing: none of them names a student,
+ * an account, an email address or tells the caller whether a challenge digest
+ * exists for a different account.
+ */
+export const GUARDIAN_MESSAGES = {
+  challengeInvalid:
+    "This invitation code is not valid. Ask your parent or guardian for a new one.",
+  challengeExpired:
+    "This invitation code has expired. Ask your parent or guardian for a new one.",
+  challengeUsed: "This invitation code has already been used.",
+  requestRateLimited: "Too many invitation requests. Please wait before trying again.",
+  consumeRateLimited: "Too many invitation attempts. Please wait before trying again.",
+  unavailable: "Guardian links are temporarily unavailable. Please try again shortly.",
+  /** Fails closed when no approved consent policy version is configured. */
+  consentUnavailable:
+    "Consent cannot be recorded yet because the approved consent policy is not configured.",
+  requestConflict:
+    "Another invitation was created for this account just now. Reload before trying again.",
+  requestAlreadyUsed: "This invitation was already used and cannot be cancelled.",
+  idempotencyReused:
+    "This Idempotency-Key was already used for a different invitation attempt.",
+  idempotencyInProgress:
+    "An invitation attempt with this Idempotency-Key is still being processed. Retry shortly.",
+} as const;
+
 /** A response header the global filter must apply when it renders this error. */
 export type ApiErrorHeaders = Record<string, string>;
 
@@ -134,13 +162,15 @@ export class ApiException extends HttpException {
   static idempotencyConflict(
     requestId: string,
     reason: "REUSED" | "IN_PROGRESS",
+    message?: string,
   ): ApiException {
     return ApiException.of(
       HttpStatus.CONFLICT,
       "IDEMPOTENCY_CONFLICT",
-      reason === "REUSED"
-        ? REGISTRATION_MESSAGES.idempotencyReused
-        : REGISTRATION_MESSAGES.idempotencyInProgress,
+      message ??
+        (reason === "REUSED"
+          ? REGISTRATION_MESSAGES.idempotencyReused
+          : REGISTRATION_MESSAGES.idempotencyInProgress),
       requestId,
       // A retry of an in-flight request may succeed as soon as the first one
       // finishes; a reused key never will.
@@ -371,5 +401,58 @@ export class ApiException extends HttpException {
     message: string = RESOURCE_NOT_FOUND_MESSAGE,
   ): ApiException {
     return ApiException.of(HttpStatus.NOT_FOUND, "NOT_FOUND", message, requestId);
+  }
+
+  /**
+   * 401 for an invitation secret that is not usable (Phase 4.2.5.1).
+   *
+   * The three outcomes are distinguished for the *student* redeeming their own
+   * invitation, never for a stranger probing: an unknown digest, an expired one
+   * and a cancelled one all answer `TOKEN_INVALID`, so a wrong guess cannot be
+   * used to learn that some other account holds an invitation.
+   */
+  static guardianChallengeInvalid(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_INVALID",
+      GUARDIAN_MESSAGES.challengeInvalid,
+      requestId,
+    );
+  }
+
+  static guardianChallengeExpired(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_EXPIRED",
+      GUARDIAN_MESSAGES.challengeExpired,
+      requestId,
+    );
+  }
+
+  static guardianChallengeUsed(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.UNAUTHORIZED,
+      "TOKEN_ALREADY_CONSUMED",
+      GUARDIAN_MESSAGES.challengeUsed,
+      requestId,
+    );
+  }
+
+  /**
+   * 503 when consent capture is requested but no approved policy version is
+   * configured.
+   *
+   * This is the fail-closed path required by Phase 4.2.5.1: the storage and the
+   * validation exist, but nothing is recorded until an operator supplies an
+   * approved policy version. It is deliberately not a 403 - the caller did nothing
+   * wrong, and the response must not imply that a consent policy exists.
+   */
+  static consentPolicyUnavailable(requestId: string): ApiException {
+    return ApiException.of(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "SERVICE_UNAVAILABLE",
+      GUARDIAN_MESSAGES.consentUnavailable,
+      requestId,
+    );
   }
 }

@@ -28,7 +28,19 @@ export type AuthAuditAction =
    * attempts and consent-gated guardian requests. Metadata carries the fixed
    * `denialReason` code plus the route id, never the attempted record id.
    */
-  | "AUTHORIZATION_DENIED";
+  | "AUTHORIZATION_DENIED"
+  /** Phase 4.2.5.1: a parent opened a guardian-link invitation. */
+  | "GUARDIAN_LINK_REQUESTED"
+  /** Phase 4.2.5.1: an invitation was cancelled or superseded. */
+  | "GUARDIAN_LINK_REQUEST_CANCELLED"
+  /** Phase 4.2.5.1: a student account redeemed an invitation secret. */
+  | "GUARDIAN_LINK_CHALLENGE_CONSUMED"
+  /** Phase 4.2.5.1: a parent revoked their own guardian link. */
+  | "GUARDIAN_LINK_REVOKED"
+  /** Phase 4.2.5.1: explicit consent was recorded for one purpose. */
+  | "GUARDIAN_CONSENT_RECORDED"
+  /** Phase 4.2.5.1: consent for one purpose was withdrawn. */
+  | "GUARDIAN_CONSENT_REVOKED";
 
 
 export interface AuthAuditEvent {
@@ -80,6 +92,14 @@ const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "requiredRole",
   "requiredPermission",
   "consentPurpose",
+  // Phase 4.2.5.1 guardian-link lifecycle. Fixed state vocabulary only: no secret,
+  // no challenge digest, no student id and no free-form text.
+  "requestStatus",
+  "relationshipStatus",
+  "verificationStatus",
+  "consentStatus",
+  "guardianshipVerified",
+  "policyVersion",
 ]);
 
 

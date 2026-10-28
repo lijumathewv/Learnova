@@ -88,6 +88,17 @@ export type GuardianLinkRecord = {
 type DenialStatus = "FORBIDDEN" | "NOT_FOUND";
 
 /**
+ * A relationship the caller owns, as the lifecycle endpoints need to see it
+ * (Phase 4.2.5.1).
+ */
+export type GuardianRelationshipRecord = {
+  id: string;
+  status: GuardianRelationshipStatus;
+  verificationStatus: GuardianVerificationStatus;
+  verifiedAt: Date | null;
+  revokedAt: Date | null;
+};
+/**
  * Resource-level authorization (Phase 4.2.5).
  *
  * A role and a permission only prove that the caller is the right *kind* of
@@ -232,6 +243,67 @@ export class ResourceAuthorizationService {
     });
 
     return links.filter((link) => isActiveGuardianRelationship(link));
+  }
+
+  /**
+   * The caller's own relationship with one student, in whatever state it is
+   * (Phase 4.2.5.1).
+   *
+   * Revocation and consent capture must be able to address a link that is *not*
+   * currently usable - a parent has to be able to withdraw consent or revoke a link
+   * that is still pending - so this check proves ownership only and leaves the
+   * state decision to the caller. `requireActive` adds the full valid-link rule,
+   * which consent capture needs.
+   *
+   * A link that does not exist answers 404 with the same body as an unknown student
+   * id, so `:studentId` still cannot be used to discover which students exist.
+   */
+  async requireOwnGuardianRelationship(input: {
+    request: AuthorizationRequest;
+    routeId: ProtectedRouteId;
+    studentProfileId: string;
+    requireActive?: boolean;
+  }): Promise<GuardianRelationshipRecord> {
+    const actor = await this.resolveActor(input.request);
+    const parentProfileId = await this.requireParentProfileId(
+      input.request,
+      actor,
+      input.routeId,
+    );
+
+    const relationship = await this.prisma.guardianStudentRelationship.findUnique({
+      where: {
+        parentProfileId_studentProfileId: {
+          parentProfileId,
+          studentProfileId: input.studentProfileId,
+        },
+      },
+      select: {
+        id: true,
+        status: true,
+        verificationStatus: true,
+        verifiedAt: true,
+        revokedAt: true,
+      },
+    });
+
+    if (!relationship) {
+      throw await this.denial(input.request, actor, {
+        reason: "NOT_LINKED",
+        routeId: input.routeId,
+        status: "NOT_FOUND",
+      });
+    }
+
+    if (input.requireActive && !isActiveGuardianRelationship(relationship)) {
+      throw await this.denial(input.request, actor, {
+        reason: "RELATIONSHIP_NOT_ACTIVE",
+        routeId: input.routeId,
+        status: "FORBIDDEN",
+      });
+    }
+
+    return relationship;
   }
 
   /**
