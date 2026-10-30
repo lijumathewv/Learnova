@@ -7,7 +7,9 @@
     "outDir": "dist",
     "rootDir": "src",
     "declaration": true,
-    "sourceMap": false
+    "sourceMap": false,
+    "baseUrl": ".",
+    "paths": {}
   },
   "include": ["src/**/*.ts"]
 }

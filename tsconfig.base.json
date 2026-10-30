@@ -1,1 +1,16 @@
-{"compilerOptions":{"target":"ES2022","moduleResolution":"Bundler","strict":true,"esModuleInterop":true,"skipLibCheck":true,"forceConsistentCasingInFileNames":true,"resolveJsonModule":true}}
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "moduleResolution": "node",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@learnpassport/contracts": ["packages/contracts/dist/index.d.ts"],
+      "@learnpassport/db": ["packages/db/dist/index.d.ts"]
+    }
+  }
+}
