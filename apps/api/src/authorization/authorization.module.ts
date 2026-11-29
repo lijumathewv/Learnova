@@ -75,6 +75,11 @@ import { TeacherProfileController } from "./teacher-profile.controller";
     AccessTokenGuard,
   ],
   exports: [
+    // Phase 4.3: the AI Tutor module reuses the same guard pipeline instead of
+    // re-implementing session, role and permission checks.
+    AccountEligibilityGuard,
+    RolesGuard,
+    PermissionsGuard,
     AuthorizationContextService,
     ResourceAuthorizationService,
     AuthorizationAuditService,

@@ -14,5 +14,14 @@ services:
   redis:
     image: redis:7-alpine
     ports: ["6379:6379"]
+  omniroute:
+    image: diegosouzapw/omniroute:latest
+    restart: unless-stopped
+    ports: ['127.0.0.1:20129:20128']
+    volumes: ['learnpassport-omniroute-data:/app/data']
+
 volumes:
   postgres_data:
+
+  learnpassport-omniroute-data:
+    external: true

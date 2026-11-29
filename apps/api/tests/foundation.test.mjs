@@ -15,7 +15,7 @@ test("application root wires Prisma, health, registration, authorization and the
 
   assert.match(
     source,
-    /imports: \[PrismaModule, HealthModule, AuthModule, AuthorizationModule\]/,
+    /imports: \[PrismaModule, HealthModule, AuthModule, AuthorizationModule, AiModule\]/,
   );
   // Phase 4.2.5: the protected profile and audit controllers live in their own
   // module, so a new protected surface is registered in one place.
@@ -23,6 +23,9 @@ test("application root wires Prisma, health, registration, authorization and the
     source,
     /import \{ AuthorizationModule \} from "\.\/authorization\/authorization\.module"/,
   );
+  // Phase 4.3: the authenticated AI Tutor chat route lives in its own module,
+  // which owns the gateway and the chat application service.
+  assert.match(source, /import \{ AiModule \} from "\.\/ai\/ai\.module"/);
   assert.match(source, /provide: APP_FILTER, useClass: ApiErrorFilter/);
   // Phase 4.2.3: every unsafe request passes the Origin allowlist and, when it is
   // cookie-authenticated, the CSRF double submit.
