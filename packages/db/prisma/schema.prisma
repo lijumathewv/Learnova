@@ -290,6 +290,9 @@ model StudentProfile {
   consents              GuardianConsentRecord[]
 
   @@index([grade])
+  aiTutorConversations AiTutorConversation[]
+  aiTutorUsages AiTutorUsage[]
+  creditWallet StudentCreditWallet?
 }
 
 model ParentProfile {
@@ -689,4 +692,109 @@ model IdempotencyKey {
 
   @@unique([scope, key])
   @@index([expiresAt])
+}
+
+enum AiTutorConversationStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum AiTutorMessageRole {
+  USER
+  ASSISTANT
+}
+
+model AiTutorConversation {
+  id               String                    @id @default(uuid()) @db.Uuid
+  studentProfileId String                    @db.Uuid
+  title            String?
+  status           AiTutorConversationStatus @default(ACTIVE)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  studentProfile StudentProfile  @relation(fields: [studentProfileId], references: [id], onDelete: Restrict)
+  messages       AiTutorMessage[]
+
+  @@index([studentProfileId, updatedAt])
+  aiTutorUsages AiTutorUsage[]
+}
+
+model AiTutorMessage {
+  id             String             @id @default(uuid()) @db.Uuid
+  conversationId String             @db.Uuid
+  role           AiTutorMessageRole
+  content        String             @db.Text
+  createdAt      DateTime           @default(now())
+
+  conversation AiTutorConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt, id])
+}
+
+enum AiTutorUsageStatus {
+  RESERVED
+  COMPLETED
+  FAILED
+  RECONCILIATION_REQUIRED
+}
+
+model AiTutorUsage {
+  id               String             @id @default(uuid()) @db.Uuid
+  requestId        String             @unique @db.Uuid
+  conversationId   String             @db.Uuid
+  studentProfileId String             @db.Uuid
+  status           AiTutorUsageStatus @default(RESERVED)
+  model            String?
+  promptTokens     Int?
+  completionTokens Int?
+  totalTokens      Int?
+  creditsCharged   Int                @default(0)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  conversation   AiTutorConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  studentProfile StudentProfile      @relation(fields: [studentProfileId], references: [id], onDelete: Restrict)
+
+  @@index([studentProfileId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+  creditTransactions StudentCreditTransaction[]
+}
+
+model StudentCreditWallet {
+  id               String   @id @default(uuid()) @db.Uuid
+  studentProfileId String   @unique @db.Uuid
+  availableCredits Int      @default(0)
+  reservedCredits  Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Restrict)
+  transactions StudentCreditTransaction[]
+}
+
+enum StudentCreditTransactionType {
+  PURCHASE
+  RESERVE
+  CHARGE
+  RELEASE
+  REFUND
+  ADJUSTMENT
+}
+
+model StudentCreditTransaction {
+  id                String                       @id @default(uuid()) @db.Uuid
+  walletId          String                       @db.Uuid
+  usageId           String?                      @db.Uuid
+  type              StudentCreditTransactionType
+  amount            Int
+  externalReference String?                      @unique
+  createdAt         DateTime                     @default(now())
+
+  wallet StudentCreditWallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  usage  AiTutorUsage?        @relation(fields: [usageId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([usageId])
+  @@index([type, createdAt])
 }

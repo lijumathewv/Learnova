@@ -1048,5 +1048,102 @@ Required test coverage (35+ scenarios):
 
 **Recommendation:** Foundation is production-ready for login/session management. Forms and dashboards can be completed in parallel. No rework of existing code required.
 
+## Step 115.7: AI Tutor DB migration apply & verify
+Status: PASS.
+Scope: apply all 8 migrations to isolated `learnpassport_ai_migration_test`; verify 5 AI Tutor tables, 7 foreign keys, 16 indexes (3 unique) and 5 billing CHECK constraints; apply only the pending AI Tutor migration to `learnpassport`; regenerate Prisma Client; validate + typecheck; update Phase 4 docs.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (status + section 10 verification results), `TASK_STATUS.md`.
+Blockers: none. Token pricing/settlement rules remain TBD (unchanged; no billing service implemented).
+Commands (Windows PowerShell, 2026-10-31) and actual results:
+- `DATABASE_URL=<isolated> prisma migrate deploy` -> PASS, 8 migrations applied to `learnpassport_ai_migration_test`.
+- psql verification -> 5 tables, 7 FKs (`ON DELETE RESTRICT ON UPDATE CASCADE`), 16 indexes incl. unique `requestId`/wallet `studentProfileId`/`externalReference`, 5 CHECK constraints; probe inserts with negative/zero values were each rejected with the expected `check_violation`.
+- `DATABASE_URL=<main> prisma migrate deploy` -> PASS, applied `20261031100514_add_ai_tutor_and_credit_billing` only.
+- `prisma migrate status` -> "Database schema is up to date!"; `prisma validate` -> valid; `prisma generate` -> Client v6.19.3 regenerated; `pnpm typecheck` -> PASS (all projects `Done`).
+Evidence: isolated DB left with 0 rows in all 5 new tables; no database reset/drop; main DB untouched except the single pending migration.
+Next: implement AI billing services only after token pricing and settlement rules are finalized.
 
+## Step 115.8: AI Tutor pricing & settlement proposal
+Status: PROPOSED (docs only; no billing code, no charging enabled).
+Scope: inspect OmniRoute model configuration; propose cost-based hybrid pricing and settlement rules; document rounding, reservation, token caps, failures, refunds, and reconciliation.
+Findings: OmniRoute combo `learnpassport-tutor` uses priority strategy with Gemini `gemini/gemini-3.1-flash-lite` primary and Groq `qwen3.8-27b` fallback (`maxRetries: 1`); billing must use the model actually returned.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (status + section 11), `TASK_STATUS.md`.
+Blockers/decisions needed: verified Gemini and Groq input/output rates (+currency/FX), `AI_CREDIT_PRICE_INR`, `AI_PLATFORM_MARGIN_BPS`, per-model token caps, refund/overage policy.
+Next: obtain verified provider rates, then implement billing services behind the settled rules.
+
+## Step 115.9: AI Tutor pricing verification & recommendations
+Status: UNVERIFIED RATES (docs only; no billing code, no charging).
+Scope: verify Gemini 3.1 Flash-Lite and Groq Qwen3.8-27B token prices; confirm billing currency and INR conversion; recommend credit price, margin, token caps, and safe settlement/refund/overage/reconciliation rules.
+Findings: neither exact model price could be verified — `gemini-3.1-flash-lite` was not in the fetched Gemini pricing page, and `qwen3.8-27b` is absent from Groq's published list (likely placeholder ids). Providers bill in USD; ledger stays in INR.
+Recommendations (placeholders): `AI_CREDIT_PRICE_INR=10.00`, `AI_PLATFORM_MARGIN_BPS=3000`, input cap 4000 tokens, output cap 1024 tokens; settlement/refund/overage/reconciliation per section 11.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 12), `TASK_STATUS.md`.
+Next: confirm exact model ids and official rates with providers, then finalize pricing.
+
+## Step 115.10: OmniRoute gateway model verification
+Status: UNVERIFIED RATES (docs only; no billing, no config change, no key exposed).
+Scope: query `/v1/models`, map `learnpassport-tutor` alias to upstream provider IDs, verify pricing and token-limit support.
+Findings: `learnpassport-tutor` → primary `gemini/gemini-3.1-flash-lite` (root `gemini-3.1-flash-lite`, context 1,048,576) and fallback `groq/qwen/qwen3.8-27b` (root `qwen/qwen3.8-27b`, context 128,000). Gateway reports `max_output_tokens: null` for both and no `pricing`; official pages did not expose rates.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 13), `TASK_STATUS.md`.
+Next: obtain official rates/limits from Google and Groq, then finalize pricing and caps.
+
+## Step 115.11: Official provider documentation verification
+Status: PARTIAL (Groq verified; Gemini unverified; docs only; no billing, no key exposed).
+Scope: check Google AI Studio and Groq docs for `gemini-3.1-flash-lite` and `qwen/qwen3.8-27b`; confirm support, prices, currency, max output; propose replacements.
+Findings: Groq `qwen/qwen3.8-27b` is officially listed (Preview): $0.80/$4.00 per 1M tokens USD, context 131,072, max completion 16,384. Google lists `gemini-3.1-flash-lite-preview` as SHUT DOWN; stable `gemini-3.1-flash-lite` price/limits not confirmed. Verified replacement: `gemini-2.5-flash` $0.30/$2.50.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 14), `TASK_STATUS.md`.
+Next: confirm Gemini stable model + price, then finalize pricing/caps.
+
+## Step 115.12: gemini-2.5-flash verification attempt
+Status: FAILED — model not switched (docs only; no key exposed; no billing).
+Scope: verify `gemini-2.5-flash` availability with the configured Google credential, confirm pricing/output limits, switch LearnPassport primary only if verified, test through `learnpassport-tutor`.
+Findings: Google credential is valid, but Google returned 404 "models/gemini-2.5-flash is no longer available to new users" (recommends `gemini-3.8-flash`). Current primary `gemini-3.1-flash-lite` is also failing (503), so the combo serves Groq fallback `qwen/qwen3.8-27b`. Primary NOT switched; temporary sqlite edit reverted; fallback and unrelated config preserved.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 15), `TASK_STATUS.md`.
+Next: verify `gemini-3.8-flash` availability/price as the replacement primary.
+
+## Step 115.13: Google models API & gemini-3.8-flash verification
+Status: BLOCKED on pricing/clean test (gemini-3.8-flash identified as current; docs only; no config change; no key exposed).
+Scope: query Google's models API with existing credentials; verify `gemini-3.8-flash` + generateContent; confirm pricing/max output; run one direct request.
+Findings: direct Google models API returned `API_KEY_INVALID` (stored gemini credential is encrypted, not a plaintext Google key). Via OmniRoute: `gemini-2.5-flash` → 404 "no longer available"; `gemini-3.8-flash` → Google 503 "high demand" (model recognized), then timeouts. Gateway metadata: context 1,048,576, max output 65,536; `pricing: null` (`gemini-3.7-flash` = $0.75/$3.75).
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 16), `TASK_STATUS.md`.
+Next: verify official `gemini-3.8-flash` pricing and retry a live request off-peak.
+
+## Step 115.14: gemini-3.8-flash pricing + retry
+Status: BLOCKED — pricing not found, request timed out; primary not switched.
+Scope: check official `gemini-3.8-flash` pricing; retry one bounded request; switch primary only if both verify.
+Findings: official `gemini-3.8-flash` pricing NOT FOUND in the fetched page (UNVERIFIED); direct request timed out (no 200). Configuration preserved: primary `gemini-3.1-flash-lite` (503), fallback `groq/qwen/qwen3.8-27b` serving.
+Changes: `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (section 17), `TASK_STATUS.md`.
+Next: obtain official `gemini-3.8-flash` pricing (or another Flash model) and retry off-peak before any switch.
+
+
+
+## Step 115.15: Authenticated AI Tutor chat endpoint
+Status: IMPLEMENTED - billing disabled. Contract and unit tests pass; database-backed suites self-skip (TEST_DATABASE_URL not set).
+Branch: work is in the `main` working tree, uncommitted. Create `feat/phase-4-3-ai-tutor-chat` and open one PR for this task.
+Scope: one endpoint, `POST /api/v1/ai-tutor/chat` (route id `ai-tutor.chat.create`), for the authenticated student: guard pipeline (session, eligibility, STUDENT role, `student:ai:use`), own-profile resolution, guardian `AI_TUTORING` consent, conversation ownership, bounded history, gateway call, transactional persistence of the USER/ASSISTANT messages plus one usage row, required `Idempotency-Key`, and input/output/context limits. No credit billing: `credits` is always null, `creditsCharged` is always 0, and no wallet or credit-transaction row is read or written.
+Files added/changed:
+- `packages/contracts/src/ai-tutor.ts`: nullable `credits`, `AI_TUTOR_MAX_MESSAGE_CHARS`, `parseAiTutorChatRequest`, `serializeAiTutorChatResponse`.
+- `packages/contracts/tests/ai-tutor.test.mjs` (new): 10 parser/serializer tests.
+- `apps/api/src/ai/ai-tutor-config.ts` (new): `resolveAiTutorConfig` for message cap, output tokens and context size.
+- `apps/api/src/ai/ai-tutor-chat.service.ts` (new): `AiTutorChatService` - eligibility, consent, ownership, history, gateway, transaction, idempotency, limits.
+- `apps/api/src/ai/ai-tutor-chat.controller.ts` (new): `AiTutorChatController`, `POST /ai-tutor/chat`, 200, guards and decorators matching the registry entry.
+- `apps/api/src/ai/ai.module.ts`: imports `AuthModule` + `AuthorizationModule`, registers controller and services.
+- `apps/api/src/authorization/authorization.module.ts`: exports `AccountEligibilityGuard`, `RolesGuard`, `PermissionsGuard` for reuse.
+- `apps/api/src/common/api-errors.ts`: `AI_TUTOR_MESSAGES` (client-safe, non-disclosing).
+- `apps/api/tests/ai-tutor-chat.test.mjs` (new): 9 service tests with replaced Prisma/gateway/ledger.
+- `apps/api/tests/foundation.test.mjs`: root module list assertion includes `AiModule` plus an explicit Phase 4.3 import assertion (the previous expectation was stale).
+- `docs/Phase4/AI_TUTOR_CHAT_API.md` (new), `docs/Phase4/AI_TUTOR_DATABASE_DESIGN.md` (API pointer), `TASK_STATUS.md`.
+- `.env.example`: documents the three `AI_TUTOR_*` runtime limits (no secrets, no pricing).
+Behavior:
+- Consent is required before any idempotency reservation or model call: an active, verified guardian relationship with `AI_TUTORING` `GRANTED` and not revoked.
+- A conversation owned by another student and an unknown conversation both answer `404 NOT_FOUND`; the gateway is not called.
+- The gateway is called before the transaction, so a provider failure writes nothing, answers `503 SERVICE_UNAVAILABLE` with `Retry-After: 5`, and releases the idempotency reservation.
+- Idempotency scope is `ai-tutor.chat.create.<userId>`; `REPLAY` returns the stored body, `REUSED`/`IN_PROGRESS` answer `409 IDEMPOTENCY_CONFLICT`, and any failure releases the reservation.
+- History is the newest `AI_TUTOR_CONTEXT_MESSAGES` (default 20) rows, restored to chronological order; `AI_TUTOR_MAX_MESSAGE_CHARS` defaults to 4000 within the 8000 contract bound; `AI_TUTOR_MAX_OUTPUT_TOKENS` defaults to 1024.
+Commands run (repo root, Windows PowerShell, 2026-10-31) and actual results:
+- `pnpm --filter @learnpassport/contracts build` -> PASS.
+- `pnpm --filter @learnpassport/contracts test` -> PASS: 56 tests, 0 failed (includes the 10 new ai-tutor contract tests).
+- `pnpm --filter @learnpassport/api typecheck` -> PASS: `tsc --noEmit`, no errors.
+- `pnpm --filter @learnpassport/api test` -> PASS: 88 tests, 0 failed; 17 database-backed suites skipped with `TEST_DATABASE_URL is not set` (auth, authorization, email, guardian-linking, registration).
+- `pnpm --filter @learnpassport/api lint` -> PASS: `eslint .`, no findings.
+Not run (state honestly): no database-backed or end-to-end HTTP run of the new route; registry coverage (roleless 403, session-less 401) and the real Prisma transaction will only execute once `TEST_DATABASE_URL` points at a disposable local database. No live AI provider call was made.
+Blockers/decisions: none for the endpoint. Student credit pricing, settlement, refund and reconciliation rules remain unsettled, so billing stays disabled by design.
+Next: configure a disposable local `TEST_DATABASE_URL` and run the database-backed suites (including registry coverage for `ai-tutor.chat.create`), then add per-student AI rate limiting; keep credit billing blocked until pricing is approved.
 

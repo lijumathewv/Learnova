@@ -412,6 +412,17 @@ export const AUTHORIZATION_ROUTES = [
     idempotency: "NONE",
     summary: "Withdraw the caller's own consent for one purpose. History is preserved.",
   },
+  {
+    id: "ai-tutor.chat.create",
+    method: "POST",
+    path: "/api/v1/ai-tutor/chat",
+    access: "AUTHENTICATED",
+    roles: ["STUDENT"],
+    permission: "student:ai:use",
+    resourceCheck: "OWN_PROFILE",
+    idempotency: "REQUIRED",
+    summary: "Send a message to the AI Tutor as the authenticated student.",
+  },
 ] as const satisfies readonly AuthorizationRouteDefinition[];
 
 export function findAuthorizationRoute(

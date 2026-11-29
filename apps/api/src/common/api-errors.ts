@@ -105,6 +105,20 @@ export const GUARDIAN_MESSAGES = {
     "An invitation attempt with this Idempotency-Key is still being processed. Retry shortly.",
 } as const;
 
+/**
+ * Guardrail messages for the AI Tutor chat endpoint (Phase 4.3).
+ *
+ * Client-safe and non-disclosing: none of them names a model, a provider, a
+ * student, a conversation id or a credit balance. Billing is disabled, so no
+ * message mentions credits being spent.
+ */
+export const AI_TUTOR_MESSAGES = {
+  idempotencyReused:
+    "This Idempotency-Key was already used for a different AI Tutor message.",
+  idempotencyInProgress:
+    "An AI Tutor message with this Idempotency-Key is still being processed. Retry shortly.",
+  unavailable: "The AI Tutor is temporarily unavailable. Please try again shortly.",
+} as const;
 /** A response header the global filter must apply when it renders this error. */
 export type ApiErrorHeaders = Record<string, string>;
 

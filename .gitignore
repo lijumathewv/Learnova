@@ -17,3 +17,5 @@ tmp-build*.log
 # (EMAIL_CONSOLE_OUTBOX_DIR). Each file contains a one-time link.
 .mail/
 
+
+docker-compose.yml.bak

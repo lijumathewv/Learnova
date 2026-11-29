@@ -10,3 +10,4 @@ export * from "./guardian-linking";
 export * from "./profiles";
 export * from "./admin";
 
+export * from "./ai-tutor";
