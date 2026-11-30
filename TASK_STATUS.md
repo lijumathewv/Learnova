@@ -1147,3 +1147,125 @@ Not run (state honestly): no database-backed or end-to-end HTTP run of the new r
 Blockers/decisions: none for the endpoint. Student credit pricing, settlement, refund and reconciliation rules remain unsettled, so billing stays disabled by design.
 Next: configure a disposable local `TEST_DATABASE_URL` and run the database-backed suites (including registry coverage for `ai-tutor.chat.create`), then add per-student AI rate limiting; keep credit billing blocked until pricing is approved.
 
+## Stage 0: QualAI-Learnova repository verification and planning
+
+Status: IN_PROGRESS — repository and branch verification complete; baseline evidence and blockers recorded; implementation not started.
+Scope:
+- Learnova existing branch `feature/qualai-ai-tutor-integration` verified and checked out; clean before tracker additions.
+- QualAI branch `fix/qualai-live-activation-corrections` verified and synchronized.
+- QualAI handover commit `34199fd27152a0b58cb2d7dcc2280a2b654feca2` confirmed in branch history.
+- Mandatory repository instructions, architecture/PRD/decision documents and QualAI handover reports reviewed.
+- Existing Learnova AI Tutor API, contracts, Prisma models and dashboard code inventoried.
+- Existing QualAI product, organization, user, key, wallet, purchase and billing surfaces inventoried.
+
+Files added:
+- `docs/integration/QUALAI_INTEGRATION_PLAN.md`
+- `docs/integration/QUALAI_INTEGRATION_PROGRESS.md`
+- `docs/integration/QUALAI_INTEGRATION_DECISION_REGISTER.md`
+- `docs/integration/QUALAI_INTEGRATION_TEST_REPORT.md`
+- `docs/integration/QUALAI_INTEGRATION_GUIDE.md`
+
+Commands and actual results:
+- `corepack pnpm typecheck` -> PASS (9 workspace projects checked).
+- `corepack pnpm test` -> contract/API suites reported pass; database-backed suites remain skipped because `TEST_DATABASE_URL` is not set.
+- QualAI `npm ci` -> PASS, restored 349 packages.
+- QualAI `npm test` -> PASS, 26 tests passed after dependency restoration.
+- QualAI backend `uv run --extra dev pytest` -> BLOCKED; `QUALAI_TEST_DATABASE_URL` is required for local database-backed tests.
+
+Blockers:
+- No local disposable PostgreSQL test database URL is configured for either repository.
+- Redis-backed and database-backed integration suites remain unverified locally.
+- pnpm global shim required a temporary Corepack shim; repository dependencies are installed.
+
+Next task:
+- Configure isolated local test database resources without touching shared/nonlocal databases.
+- Complete Stage 0 baseline evidence in both tracker sets.
+- Proceed sequentially to Stage 1 only after the Stage 0 exit gate is accepted.
+
+## Isolated Test Database Setup and Baseline Verification
+
+Status: BLOCKED — non-database verification is complete; database provisioning and migration-backed checks were not run.
+
+Branches:
+- Learnova: `feature/qualai-ai-tutor-integration`
+- QualAI: `fix/qualai-live-activation-corrections`
+- QualAI handover commit remains in the current branch history.
+
+Database safety findings:
+- Both repositories specify PostgreSQL 16 in Compose.
+- Docker is unavailable in this environment.
+- A local PostgreSQL 18 Windows service is present on port 5432; it was deliberately not used because the documented major version and isolation/binding requirements could not be established.
+- Candidate ports 5433, 5436, 5438, 5439, 55436 and 55437 were free.
+- `TEST_DATABASE_URL` and `QUALAI_TEST_DATABASE_URL` are unset. No database, role, credential, `.env`, or migration was created/run.
+
+Verification performed:
+- Learnova: `pnpm lint` PASS; `pnpm typecheck` PASS (9 projects); `pnpm test` PASS (contracts 56, API 88, web 30; DB package 43 skipped; 17 API database cases visibly skipped); `pnpm build` PASS; Prisma schema validation PASS with a dummy loopback URL (no connection).
+- QualAI backend: Ruff check PASS; Ruff format check PASS (177 files); pytest BLOCKED before collection because `QUALAI_TEST_DATABASE_URL` is required.
+- QualAI frontend: lint PASS; typecheck PASS; test PASS (26); production build PASS.
+- Database migrations, auth/authorization integration, wallet/billing integration, provider DB integration and Learnova AI Tutor HTTP/database integration remain unverified.
+- No live AI provider, payment, production database, deployment or Azure pipeline was used.
+
+Failure classification:
+- Infrastructure: Docker CLI unavailable.
+- Environment guard: no test DSNs; suites fail closed or self-skip as designed.
+- Version/isolation: only discovered database server is PostgreSQL 18, while both projects document PostgreSQL 16; not reused.
+- Prisma validation without `DATABASE_URL` failed at config loading; rerun with a local placeholder passed without connecting.
+- No source defect or regression is confirmed.
+
+Files updated: `TASK_STATUS.md`; see `docs/integration/` and QualAI `docs/implementation/` for full command/test reports.
+
+Next: obtain an isolated PostgreSQL 16 runtime and dedicated test credentials, then migrate and run required DB-backed suites. Do not start implementation phases until these baselines and acceptance criteria are reviewed.
+
+## Stage 3: Generic external application integration design
+
+Status: COMPLETED - PENDING OWNER APPROVAL.
+
+- QualAI external architecture and API design documented.
+- Learnova provisioning, AI Tutor, wallet display and payment workflow design documented.
+- QualAI remains authoritative for routing, usage, credits and wallet balances.
+- Learnova remains authoritative for identity, consent, conversations and payment collection.
+- Learnova local wallet models are projections/compatibility only; no competing authoritative wallet will be introduced.
+- Existing AI Tutor defect remains: `IdempotencyKey_scope_check` rejects `ai-tutor.chat.create.<uuid>`.
+- No Learnova application source or migration was changed during this design stage.
+- No implementation of customer provisioning, routing inheritance, managed chat or payment allocation began.
+
+## Stage 0 continuation: Docker, WSL 2, PostgreSQL 16 and baseline verification
+
+Status: COMPLETED with baseline defects recorded. Infrastructure is isolated and operational; implementation corrective work has not started.
+
+Environment:
+- WSL 2/WSL 3.0.5.0 operational; Docker Desktop started; Docker Engine 29.9.3; Compose v5.7.1; `desktop-linux` context.
+- QualAI PostgreSQL: `qualai-dev-postgres16-test`, loopback `127.0.0.1:55432`, database/role `qualai_test`, PostgreSQL 16.16.
+- Learnova PostgreSQL: `learnova-dev-postgres16-test`, loopback `127.0.0.1:55433`, database `learnova_integration_test`, role `learnova_test`, PostgreSQL 16.16.
+- Learnova Redis: `learnova-dev-redis7-test`, loopback `127.0.0.1:6380`, Redis 7.
+- Credentials remain outside Git. The test containers retain disposable named volumes.
+
+Migrations:
+- QualAI Alembic: `0009_stage_c3_authorizations (head)`.
+- Learnova Prisma: 8 migrations applied; migrate status up to date.
+
+Results:
+- QualAI Ruff lint/format PASS.
+- QualAI pytest: 740 passed, 2 failed, 0 skipped. Two failures are Python 3.15 `WindowsSelectorEventLoopPolicy` deprecation warnings promoted to errors.
+- QualAI frontend lint/typecheck/tests/build: PASS; 26 frontend tests passed.
+- Learnova lint/typecheck/build: PASS.
+- Learnova contracts: 56 passed.
+- Learnova Prisma DB: 43 passed.
+- Learnova web: 30 passed.
+- Learnova AI Tutor targeted HTTP suite: 6 passed, 8 failed.
+
+Defect classification:
+- QualAI runtime compatibility: existing application/test defect under Python 3.15.
+- Learnova AI Tutor: existing migration-constraint defect. `IdempotencyKey_scope_check` rejects `ai-tutor.chat.create.<uuid>`.
+- No live provider or payment call was made.
+
+Security:
+- QualAI frontend production audit: 1 critical and 2 high direct/transitive findings.
+- Learnova production audit: 87 findings (1 critical, 46 high, 32 moderate, 8 low).
+- No dependency upgrades or forced fixes were run.
+
+Next task:
+- Await approval to enter implementation Stage 1.
+- Eligible QualAI task: Step 5.1, correct live credit purchase processing.
+- Learnova AI Tutor constraint is a baseline defect requiring a forward migration only after QualAI corrective stages and acceptance sequencing permit it.
+
