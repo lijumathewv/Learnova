@@ -423,6 +423,28 @@ export const AUTHORIZATION_ROUTES = [
     idempotency: "REQUIRED",
     summary: "Send a message to the AI Tutor as the authenticated student.",
   },
+  {
+    id: "ai-tutor.qualai-status",
+    method: "GET",
+    path: "/api/v1/ai-tutor/qualai-status",
+    access: "AUTHENTICATED",
+    roles: ["STUDENT"],
+    permission: "student:ai:use",
+    resourceCheck: "OWN_PROFILE",
+    idempotency: "NONE",
+    summary: "Read the authenticated student's QualAI provisioning status.",
+  },
+  {
+    id: "ai-tutor.qualai-provision",
+    method: "POST",
+    path: "/api/v1/ai-tutor/qualai-provision",
+    access: "AUTHENTICATED",
+    roles: ["STUDENT"],
+    permission: "student:ai:use",
+    resourceCheck: "OWN_PROFILE",
+    idempotency: "REQUIRED",
+    summary: "Provision or recover the authenticated student's QualAI organization.",
+  },
 ] as const satisfies readonly AuthorizationRouteDefinition[];
 
 export function findAuthorizationRoute(

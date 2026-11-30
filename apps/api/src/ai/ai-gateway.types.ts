@@ -9,6 +9,8 @@ export interface AiCompletionRequest {
   messages: AiMessage[];
   maxTokens?: number;
   temperature?: number;
+  organizationExternalRef?: string;
+  idempotencyKey?: string;
 }
 
 export interface AiTokenUsage {

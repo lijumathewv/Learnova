@@ -21,7 +21,16 @@ export default function DashboardPage() {
         <Card variant="elevated">
           <h2>AI Tutor</h2>
           <p>Get personalized explanations and practice questions.</p>
-          <Button>Start Learning</Button>
+          <Button disabled>Start Learning</Button>
+          <p style={{ fontSize: 13, marginTop: 12 }}>
+            AI Tutor integration status: QualAI provisioning required.
+          </p>
+        </Card>
+
+        <Card variant="elevated">
+          <h2>QualAI Credits</h2>
+          <p>Authoritative wallet balance is available only after QualAI provisioning.</p>
+          <Button variant="outline" disabled>View Balance</Button>
         </Card>
 
         <Card variant="elevated">

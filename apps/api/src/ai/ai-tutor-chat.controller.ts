@@ -1,4 +1,5 @@
 import {
+  Get,
   Body,
   Controller,
   HttpCode,
@@ -20,6 +21,7 @@ import {
 import { PermissionsGuard } from "../authorization/permissions.guard";
 import { RolesGuard } from "../authorization/roles.guard";
 import { AiTutorChatService } from "./ai-tutor-chat.service";
+import { QualaiProvisioningService } from "./qualai-provisioning.service";
 
 /**
  * AI Tutor chat endpoint (Phase 4.3).
@@ -41,7 +43,28 @@ import { AiTutorChatService } from "./ai-tutor-chat.service";
 @Controller("ai-tutor")
 @UseGuards(AccessTokenGuard, AccountEligibilityGuard, RolesGuard, PermissionsGuard)
 export class AiTutorChatController {
-  constructor(@Inject(AiTutorChatService) private readonly chatService: AiTutorChatService) {}
+  constructor(
+    @Inject(AiTutorChatService) private readonly chatService: AiTutorChatService,
+    @Inject(QualaiProvisioningService)
+    private readonly qualaiProvisioning: QualaiProvisioningService,
+  ) {}
+
+  @Get("qualai-status")
+  @RequireRoles("STUDENT")
+  @RequirePermissions("student:ai:use")
+  @ProtectedRoute("ai-tutor.qualai-status")
+  qualaiStatus(@Req() request: AuthorizationRequest): Promise<unknown> {
+    return this.qualaiProvisioning.status(request);
+  }
+
+  @Post("qualai-provision")
+  @HttpCode(HttpStatus.OK)
+  @RequireRoles("STUDENT")
+  @RequirePermissions("student:ai:use")
+  @ProtectedRoute("ai-tutor.qualai-provision")
+  qualaiProvision(@Req() request: AuthorizationRequest): Promise<unknown> {
+    return this.qualaiProvisioning.provision(request);
+  }
 
   @Post("chat")
   @HttpCode(HttpStatus.OK)

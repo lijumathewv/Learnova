@@ -293,6 +293,35 @@ model StudentProfile {
   aiTutorConversations AiTutorConversation[]
   aiTutorUsages AiTutorUsage[]
   creditWallet StudentCreditWallet?
+  qualaiMapping QualaiStudentMapping?
+}
+
+enum QualaiProvisioningStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  RETRYABLE
+  REVIEW_REQUIRED
+  SUSPENDED
+}
+
+model QualaiStudentMapping {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  studentProfileId   String                   @unique @db.Uuid
+  externalRef        String                   @unique
+  qualaiOrganizationId String?                @db.Uuid
+  qualaiWalletId     String?                  @db.Uuid
+  status             QualaiProvisioningStatus @default(PENDING)
+  idempotencyKey     String                   @unique
+  retryCount         Int                      @default(0)
+  nextRetryAt        DateTime?
+  lastError          String?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRetryAt])
 }
 
 model ParentProfile {

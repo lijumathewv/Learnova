@@ -4,6 +4,7 @@ import { AuthorizationModule } from "../authorization/authorization.module";
 import { AiGatewayService } from "./ai-gateway.service";
 import { AiTutorChatController } from "./ai-tutor-chat.controller";
 import { AiTutorChatService } from "./ai-tutor-chat.service";
+import { QualaiProvisioningService } from "./qualai-provisioning.service";
 
 /**
  * AI Tutor integration.
@@ -21,7 +22,7 @@ import { AiTutorChatService } from "./ai-tutor-chat.service";
 @Module({
   imports: [AuthModule, AuthorizationModule],
   controllers: [AiTutorChatController],
-  providers: [AiGatewayService, AiTutorChatService],
+  providers: [AiGatewayService, AiTutorChatService, QualaiProvisioningService],
   exports: [AiGatewayService],
 })
 export class AiModule {}

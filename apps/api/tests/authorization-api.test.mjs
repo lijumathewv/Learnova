@@ -156,6 +156,9 @@ function apiEnv(port, overrides = {}) {
     AUTH_ACCESS_TOKEN_SECRET: ACCESS_TOKEN_SECRET,
     AUTH_RATE_LIMIT_STORE: "memory",
     AUDIT_IP_HASH_SECRET: AUDIT_SECRET,
+    AI_GATEWAY_BASE_URL: "http://127.0.0.1:20129/v1",
+    AI_GATEWAY_API_KEY: "unit-test-not-real",
+    AI_TUTOR_MODEL: "learnpassport-tutor",
     TRUST_PROXY_HOPS: "0",
     // Pinned so a developer's exported shell variables cannot change the posture
     // these assertions describe.

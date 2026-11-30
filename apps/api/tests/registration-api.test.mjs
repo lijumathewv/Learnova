@@ -106,6 +106,9 @@ async function startApi({ points }) {
       AUTH_RATE_LIMIT_STORE: "memory",
       AUDIT_IP_HASH_SECRET: "registration-integration-test-secret",
       TRUST_PROXY_HOPS: "0",
+      AI_GATEWAY_BASE_URL: "http://127.0.0.1:20129/v1",
+      AI_GATEWAY_API_KEY: "unit-test-not-real",
+      AI_TUTOR_MODEL: "learnpassport-tutor",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

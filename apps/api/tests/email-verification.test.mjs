@@ -113,6 +113,9 @@ function apiEnv(port, overrides = {}) {
     AUTH_COOKIE_SECURE: "false",
     AUDIT_IP_HASH_SECRET: AUDIT_SECRET,
     TRUST_PROXY_HOPS: "0",
+    AI_GATEWAY_BASE_URL: "http://127.0.0.1:20129/v1",
+    AI_GATEWAY_API_KEY: "unit-test-not-real",
+    AI_TUTOR_MODEL: "learnpassport-tutor",
     // A no-send transport with no capture directory: nothing is written to disk
     // and no worker runs, so queued rows stay PENDING for the assertions.
     EMAIL_TRANSPORT: "console",

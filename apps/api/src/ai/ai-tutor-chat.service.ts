@@ -185,7 +185,34 @@ export class AiTutorChatService {
     // The gateway call happens before any write: a failed completion must leave
     // no half-written conversation behind, and the reservation is released by
     // `chat` so the student can retry with the same key.
-    const completion = await this.callGateway(messages, input.requestId);
+    const qualaiMapping = await this.prisma.qualaiStudentMapping.findUnique({
+      where: { studentProfileId: input.studentProfileId },
+      select: { externalRef: true, status: true, qualaiOrganizationId: true },
+    });
+    const qualaiManagedMode =
+      process.env.AI_TUTOR_MANAGED_MODE?.trim().toLowerCase() === "qualai";
+    if (
+      qualaiManagedMode &&
+      (
+        !qualaiMapping ||
+        qualaiMapping.status !== "COMPLETED" ||
+        !qualaiMapping.qualaiOrganizationId
+      )
+    ) {
+      throw ApiException.of(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "SERVICE_UNAVAILABLE",
+        "The AI Tutor is temporarily unavailable. Please try again shortly.",
+        input.requestId,
+        { headers: { "Retry-After": "5" } },
+      );
+    }
+    const completion = await this.callGateway(
+      messages,
+      input.requestId,
+      qualaiMapping?.externalRef,
+      input.reservationId,
+    );
 
     const response = await this.prisma.$transaction(async (tx) => {
       const conversationId =
@@ -343,11 +370,15 @@ export class AiTutorChatService {
   private async callGateway(
     messages: AiMessage[],
     requestId: string,
+    organizationExternalRef?: string,
+    idempotencyKey?: string,
   ): Promise<Awaited<ReturnType<AiGatewayService["complete"]>>> {
     try {
       return await this.gateway.complete({
         messages,
         maxTokens: this.config.maxOutputTokens,
+        organizationExternalRef,
+        idempotencyKey,
       });
     } catch {
       throw ApiException.of(

@@ -137,6 +137,9 @@ function apiEnv(port, overrides = {}) {
     // the cookie assertions reject. Explicit overrides still win.
     AUTH_ALLOWED_ORIGINS: `${ALLOWED_ORIGIN},${OTHER_ALLOWED_ORIGIN}`,
     AUTH_COOKIE_SECURE: "false",
+    AI_GATEWAY_BASE_URL: "http://127.0.0.1:20129/v1",
+    AI_GATEWAY_API_KEY: "unit-test-not-real",
+    AI_TUTOR_MODEL: "learnpassport-tutor",
     ...overrides,
   };
 
@@ -1824,6 +1827,9 @@ describe("authentication configuration at start-up", { skip: skipReason }, () =>
     EMAIL_PROVIDER_API_KEY: "test-provider-key",
     EMAIL_FROM_ADDRESS: "no-reply@learnova.example",
     LEARNOVA_WEB_URL: "https://learnova.com",
+    AI_GATEWAY_BASE_URL: "https://gateway.learnova.example/v1",
+    AI_GATEWAY_API_KEY: "unit-test-not-real",
+    AI_TUTOR_MODEL: "learnpassport-tutor",
   };
 
   it("refuses to start without a signing secret", async () => {

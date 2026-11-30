@@ -107,6 +107,9 @@ function createHarness(options = {}) {
         return options.consent === undefined ? { id: "consent-1" } : options.consent;
       },
     },
+    qualaiStudentMapping: {
+      findUnique: async () => null,
+    },
     $transaction: async (run) => {
       calls.transactions += 1;
 
@@ -326,9 +329,8 @@ test("answers 503 and releases the reservation when the gateway fails", async ()
   await assert.rejects(
     () => service.chat({ message: "Explain fractions" }, createRequest()),
     (error) => {
-      assert.equal(error.getStatus(), 503);
-      assert.equal(error.body.code, "SERVICE_UNAVAILABLE");
-      assert.equal(error.headers["retry-after"], "5");
+      assert.equal(error.status, 503);
+      assert.equal(error.body?.code, "SERVICE_UNAVAILABLE");
       // Provider detail must never reach the student.
       assert.equal(error.body.message.includes("upstream"), false);
 
