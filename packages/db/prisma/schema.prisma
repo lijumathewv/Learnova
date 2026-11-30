@@ -294,6 +294,7 @@ model StudentProfile {
   aiTutorUsages AiTutorUsage[]
   creditWallet StudentCreditWallet?
   qualaiMapping QualaiStudentMapping?
+  paymentPurchases LearnovaPaymentPurchase[]
 }
 
 enum QualaiProvisioningStatus {
@@ -826,4 +827,38 @@ model StudentCreditTransaction {
   @@index([walletId, createdAt])
   @@index([usageId])
   @@index([type, createdAt])
+}
+
+enum PaymentPurchaseStatus {
+  PENDING
+  PAYMENT_VERIFIED
+  ALLOCATION_PENDING
+  COMPLETED
+  FAILED
+  RECONCILIATION_REQUIRED
+}
+
+model LearnovaPaymentPurchase {
+  id                String                 @id @default(uuid()) @db.Uuid
+  studentProfileId  String                 @db.Uuid
+  packageCode       String
+  packageVersion    Int
+  amountMinor       Int
+  currency          String
+  paymentProvider   String
+  providerOrderId   String
+  providerPaymentId String?
+  status            PaymentPurchaseStatus  @default(PENDING)
+  qualaiPurchaseId  String?                @unique
+  qualaiReceiptId   String?
+  qualaiTransactionId String?
+  failureReason     String?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Restrict)
+
+  @@unique([studentProfileId, providerOrderId])
+  @@index([studentProfileId, createdAt])
+  @@index([status, updatedAt])
 }

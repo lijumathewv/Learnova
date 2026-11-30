@@ -305,6 +305,14 @@ describe("registration endpoints", { skip: skipReason }, () => {
 
     assert.equal(user.studentProfile?.grade, 7);
     assert.equal(user.studentProfile?.preferredLanguage, "english");
+    const qualaiMapping = await prisma.qualaiStudentMapping.findUnique({
+      where: { studentProfileId: user.studentProfile.id },
+    });
+    assert.ok(qualaiMapping, "the student must get a pending QualAI mapping");
+    assert.match(qualaiMapping.externalRef, /^lp-student-[0-9a-f-]+$/);
+    assert.equal(qualaiMapping.status, "PENDING");
+    assert.equal(qualaiMapping.qualaiOrganizationId, null);
+    assert.equal(qualaiMapping.qualaiWalletId, null);
 
     assert.equal(await prisma.authSession.count({ where: { userId: user.id } }), 0);
 

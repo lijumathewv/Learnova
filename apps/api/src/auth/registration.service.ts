@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
 import {
   parseIdempotencyKey,
   parseParentRegistrationRequest,
@@ -378,11 +379,21 @@ export class RegistrationService {
         });
 
         if (attempt.role === "STUDENT") {
-          await tx.studentProfile.create({
+          const studentProfile = await tx.studentProfile.create({
             data: {
               userId: user.id,
               grade: attempt.grade,
               preferredLanguage: attempt.language,
+            },
+            select: { id: true },
+          });
+          const externalRef = `lp-student-${randomUUID()}`;
+          await tx.qualaiStudentMapping.create({
+            data: {
+              studentProfileId: studentProfile.id,
+              externalRef,
+              idempotencyKey: `learnova-provision-${externalRef}`,
+              status: "PENDING",
             },
           });
         } else if (attempt.role === "TEACHER") {

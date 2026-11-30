@@ -55,3 +55,15 @@ Learnova `pnpm audit --prod` found 87 vulnerabilities: 1 critical, 46 high, 32 m
 - AI Tutor idempotency migration constraint must be corrected before that suite can be considered green.
 - Full API suite summary was stopped after the targeted diagnosis; rerun is required after the baseline defect is corrected.
 - Dependency upgrades require approval.
+
+## Stage 12 Frontend Verification
+
+- Learnova web route `/dashboard/ai-tutor` added for QualAI provisioning and managed AI chat.
+- Learnova web route `/dashboard/credits` added for package listing and simulated purchase initiation.
+- Dashboard cards now link to both routes.
+- No live provider or payment operation is invoked by the frontend.
+- `node <pnpm.cjs> --filter @learnpassport/web typecheck`: PASS.
+- `node <pnpm.cjs> --filter @learnpassport/web test`: PASS, 30 tests, 0 failures.
+- `node <pnpm.cjs> --filter @learnpassport/web build`: PASS, 17 static/dynamic routes emitted.
+
+The pnpm shim was absent from `PATH` during this verification, so the Corepack-resolved pnpm CLI was invoked by absolute path.

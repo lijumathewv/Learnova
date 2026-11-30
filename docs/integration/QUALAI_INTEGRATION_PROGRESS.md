@@ -32,6 +32,7 @@ Stage 10:
 
 Stage 12:
 - Web typecheck, 30 tests and production build pass.
+- AI Tutor and credits dashboard routes are implemented and emit in the production build.
 
 Stage 13:
 - Cross-app security suites pass.

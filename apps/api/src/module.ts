@@ -8,6 +8,7 @@ import { ApiErrorFilter } from "./common/api-error.filter";
 import { RequestContextMiddleware } from "./common/request-context.middleware";
 import { HealthModule } from "./health/health.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { PaymentModule } from "./payment/payment.module";
 
 /**
  * Application root.
@@ -22,7 +23,14 @@ import { PrismaModule } from "./prisma/prisma.module";
  * forgetting a decorator.
  */
 @Module({
-  imports: [PrismaModule, HealthModule, AuthModule, AuthorizationModule, AiModule],
+  imports: [
+    PrismaModule,
+    HealthModule,
+    AuthModule,
+    AuthorizationModule,
+    AiModule,
+    PaymentModule,
+  ],
   providers: [
     { provide: APP_FILTER, useClass: ApiErrorFilter },
     { provide: APP_GUARD, useClass: CsrfOriginGuard },

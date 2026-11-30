@@ -1,4 +1,5 @@
-import { Button, Card } from "@learnpassport/ui-web";
+import Link from "next/link";
+import { Button, Card, getButtonClassName } from "@learnpassport/ui-web";
 
 export default function DashboardPage() {
   return (
@@ -21,7 +22,12 @@ export default function DashboardPage() {
         <Card variant="elevated">
           <h2>AI Tutor</h2>
           <p>Get personalized explanations and practice questions.</p>
-          <Button disabled>Start Learning</Button>
+          <Link
+            href="/dashboard/ai-tutor"
+            className={getButtonClassName({ variant: "primary" })}
+          >
+            Open AI Tutor
+          </Link>
           <p style={{ fontSize: 13, marginTop: 12 }}>
             AI Tutor integration status: QualAI provisioning required.
           </p>
@@ -30,7 +36,12 @@ export default function DashboardPage() {
         <Card variant="elevated">
           <h2>QualAI Credits</h2>
           <p>Authoritative wallet balance is available only after QualAI provisioning.</p>
-          <Button variant="outline" disabled>View Balance</Button>
+          <Link
+            href="/dashboard/credits"
+            className={getButtonClassName({ variant: "outline" })}
+          >
+            View Credits
+          </Link>
         </Card>
 
         <Card variant="elevated">

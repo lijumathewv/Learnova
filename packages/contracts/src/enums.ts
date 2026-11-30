@@ -131,6 +131,12 @@ export const PERMISSIONS = [
   "student:learning:manage:self",
   /** Reserved: AI tutor sessions arrive with the Phase 4.3 service. */
   "student:ai:use",
+  "student:credits:purchase",
+  "student:credits:read",
+  "student:credits:purchase",
+  "student:credits:read",
+  "student:credits:purchase",
+  "student:credits:read",
   /** Reserved: booking flow (Phase 4.4). */
   "teacher:booking:create",
   "teacher:profile:update",
@@ -158,6 +164,9 @@ export const PERMISSIONS = [
   "guardian:student:read:linked",
   /** Reserved: guard-editable parts of a linked student's record. */
   "guardian:student:manage:linked",
+  "student:credits:purchase",
+  "student:credits:read",
+  "student:credits:purchase",
   "admin:users:read",
   /** Reserved: administrative user mutations. */
   "admin:users:manage",

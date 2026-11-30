@@ -1269,3 +1269,56 @@ Next task:
 - Eligible QualAI task: Step 5.1, correct live credit purchase processing.
 - Learnova AI Tutor constraint is a baseline defect requiring a forward migration only after QualAI corrective stages and acceptance sequencing permit it.
 
+## Stage 12 frontend completion checkpoint
+
+Status: implemented and locally verified.
+
+Scope:
+- Added `/dashboard/ai-tutor` for QualAI status, provisioning and managed chat.
+- Added `/dashboard/credits` for approved synthetic package display and purchase initiation.
+- Linked both surfaces from the student dashboard.
+
+Verification:
+- Web typecheck: PASS.
+- Web tests: 30 passed, 0 failed.
+- Web production build: PASS; 17 routes emitted.
+- No live AI, payment or external service call was made.
+
+Outstanding:
+- Await explicit approval before further implementation, migration fixes, commits or PRs.
+
+## Stabilization continuation checkpoint
+
+Status: VERIFIED with remaining implementation blockers.
+
+Git:
+- Branch: `feature/qualai-ai-tutor-integration`
+- HEAD: `bc2f699e28f1e9173942714fb2107040108708d8`
+- Working tree retains prior implementation plus this verification changes.
+
+Migration verification:
+- Migration head: `20261201010000_phase4_5_learnova_payment_outbox`
+- Fresh disposable database `learnova_acceptance_20261201` applied all 11 migrations successfully.
+- Existing test database reports 11 migrations and up to date.
+- Verified `IdempotencyKey_scope_check` accepts `ai-tutor` route scopes.
+- Payment migration is applied, schema-valid and database-backed tests pass.
+
+Regression:
+- Workspace tests: 385 passed, 0 failed, 0 skipped.
+- Contracts: 56 passed.
+- Database: 43 passed.
+- Web: 30 passed.
+- API: 256 passed.
+- Workspace lint: PASS.
+- Workspace typecheck: PASS after final build.
+- Workspace build: PASS; 17 web routes emitted.
+
+Security:
+- Production audit reports 84 vulnerabilities: 1 critical, 46 high, 29 moderate, 8 low.
+- No forced audit fix or major upgrade was applied.
+
+Remaining:
+- Full frontend auth/session form wiring and role dashboard are incomplete.
+- Real cross-application HTTP E2E scenarios 01-14 remain pending.
+- Live AI, payment gateway and commercial activation remain unapproved.
+
