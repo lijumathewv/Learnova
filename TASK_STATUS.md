@@ -1372,3 +1372,37 @@ Security:
 - Exposed acceptance API keys and database passwords were rotated or revoked.
 - Remaining raw key/secret files are ignored and must not be committed.
 
+## Stable credential and E2E-02 recovery checkpoint
+
+Status: PASS - original purchase allocated exactly once.
+
+Confirmed root-cause chain:
+- Routine restarts regenerated the QualAI API-key hash pepper, invalidating previously issued API-key hashes.
+- Purchase also failed because the stable acceptance product/package/organization state was incomplete.
+- Pydantic canonicalizes `verified_at` to microseconds (`.060000Z`); Learnova initially sent a millisecond ISO value.
+- Once the stable pepper, package, organization, canonical body and assertion secret were aligned, v2 accepted the purchase.
+
+Stable credential evidence:
+- Same QualAI pepper used across stop/start.
+- Billing key authenticated after restart and reached request validation.
+- Exposed API keys were revoked.
+- Credential and key files remain ignored.
+
+E2E-02 evidence:
+- Purchase: `012339d3-b9bc-4ac4-87c8-ba24ae46dec2`
+- QualAI purchase: `bf96511d-a551-45c7-9507-f962d10b78bd`
+- Organization: `6fdc9f93-dc23-4c35-84c0-bcf60dd49320`
+- Wallet: `18d06492-37f3-40d1-95bc-1b9e8c0557f3`
+- Receipt: `ca8cc02b-30e2-4292-89fe-e6fba9f59fc4`
+- Grant: `237a4d44-c1c7-4e4c-8185-cac1cebbd9d9`
+- Ledger transaction: `6815d4aa-2413-400b-8fbb-adb2051a21e2`
+- Initial/final wallet: 0 -> 100,000,000 microcredits.
+- QualAI grant count: 1.
+- QualAI ledger transaction count: 1.
+- Learnova status: COMPLETED.
+
+E2E-07 evidence:
+- Replay returned `replayed=true`.
+- Receipt, grant and transaction IDs remained unchanged.
+- No second grant or ledger transaction was created.
+

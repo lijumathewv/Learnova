@@ -13,6 +13,16 @@ interface PaymentPackage {
   currency: string;
 }
 
+function canonicalUtcVerifiedAt(value: Date | string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    throw new Error("Invalid verified payment timestamp");
+  }
+  const iso = date.toISOString();
+  const match = /^(.+)\.([0-9]{3})Z$/.exec(iso);
+  return match ? `${match[1]}.${match[2]}000Z` : iso;
+}
+
 @Injectable()
 export class PaymentService {
   constructor(
@@ -177,7 +187,7 @@ export class PaymentService {
           purchase.providerPaymentId ?? `simulated-payment-${randomUUID()}`,
         verified_event_id: null,
         verification_source: "checkout",
-        verified_at: new Date().toISOString(),
+        verified_at: canonicalUtcVerifiedAt(purchase.createdAt),
         amount_minor: purchase.amountMinor,
         currency: purchase.currency,
       },
