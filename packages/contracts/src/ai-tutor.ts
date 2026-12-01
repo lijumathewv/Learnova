@@ -33,8 +33,25 @@ export interface AiTutorChatResponse {
   messageId: string;
   reply: string;
   usage: AiTutorTokenUsage | null;
-  /** Null while student credit billing is disabled. */
+  /** Null if QualAI returns no authoritative wallet projection. */
   credits: AiTutorCreditUsage | null;
+}
+
+export interface AiTutorConversationMessage {
+  id: string;
+  role: "USER" | "ASSISTANT";
+  content: string;
+  createdAt: string;
+}
+
+export interface AiTutorConversationSummary {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiTutorConversationDetail extends AiTutorConversationSummary {
+  messages: AiTutorConversationMessage[];
 }
 
 /** Hard upper bound for one student message; runtime limits may be lower. */

@@ -59,6 +59,63 @@ export class AiTutorChatService {
     private readonly idempotency: RegistrationIdempotencyService,
   ) {}
 
+  async listConversations(request: AuthorizationRequest): Promise<unknown[]> {
+    const profile = await this.studentProfile(request);
+    const rows = await this.prisma.aiTutorConversation.findMany({
+      where: { studentProfileId: profile.id },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      select: { id: true, createdAt: true, updatedAt: true },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+  }
+
+  async getConversation(
+    conversationId: string,
+    request: AuthorizationRequest,
+  ): Promise<unknown> {
+    const profile = await this.studentProfile(request);
+    await this.requireOwnedConversation(
+      profile.id,
+      conversationId,
+      resolveRequestContext(request, this.hops).requestId,
+    );
+    const conversation = await this.prisma.aiTutorConversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+        messages: {
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true, role: true, content: true, createdAt: true },
+        },
+      },
+    });
+    if (!conversation) {
+      throw ApiException.notFound(resolveRequestContext(request, this.hops).requestId);
+    }
+    return {
+      id: conversation.id,
+      createdAt: conversation.createdAt.toISOString(),
+      updatedAt: conversation.updatedAt.toISOString(),
+      messages: conversation.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        createdAt: message.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  private async studentProfile(request: AuthorizationRequest): Promise<{ id: string }> {
+    await this.context.resolve(request);
+    return this.resources.requireStudentProfile(request, CHAT_ROUTE);
+  }
+
   async chat(body: unknown, request: AuthorizationRequest): Promise<AiTutorChatResponse> {
     const context = resolveRequestContext(request, this.hops);
     const actor = await this.context.resolve(request);
@@ -256,8 +313,8 @@ export class AiTutorChatService {
           promptTokens: completion.usage?.promptTokens ?? null,
           completionTokens: completion.usage?.completionTokens ?? null,
           totalTokens: completion.usage?.totalTokens ?? null,
-          // Billing is disabled: nothing is charged and no wallet is touched.
-          creditsCharged: 0,
+          creditsCharged:
+            completion.billing?.settledCredits ?? 0,
         },
         select: { id: true },
       });
@@ -267,7 +324,14 @@ export class AiTutorChatService {
         messageId: reply.id,
         reply: completion.content,
         usage: completion.usage,
-        credits: null,
+        credits:
+          completion.billing?.settledCredits != null &&
+          completion.billing?.walletBalanceCredits != null
+            ? {
+                creditsCharged: completion.billing.settledCredits,
+                creditsRemaining: completion.billing.walletBalanceCredits,
+              }
+            : null,
       });
 
       // The response commits with the rows it describes, so a replay can only

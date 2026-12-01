@@ -78,6 +78,12 @@ export class AiGatewayService {
             output_tokens?: number;
             total_tokens?: number;
           } | null;
+          billing?: {
+            charged?: boolean;
+            settlement_status?: string | null;
+            settled_credits?: number | null;
+            wallet_balance_credits?: number | null;
+          } | null;
         };
         if (
           typeof data.response?.text !== "string" ||
@@ -107,6 +113,21 @@ export class AiGatewayService {
                   promptTokens: usage.input_tokens,
                   completionTokens: usage.output_tokens,
                   totalTokens: usage.total_tokens,
+                }
+              : null,
+          billing:
+            data.billing
+              ? {
+                  charged: data.billing.charged === true,
+                  settlementStatus: data.billing.settlement_status ?? null,
+                  settledCredits:
+                    typeof data.billing.settled_credits === "number"
+                      ? data.billing.settled_credits
+                      : null,
+                  walletBalanceCredits:
+                    typeof data.billing.wallet_balance_credits === "number"
+                      ? data.billing.wallet_balance_credits
+                      : null,
                 }
               : null,
         };

@@ -1406,3 +1406,31 @@ E2E-07 evidence:
 - Receipt, grant and transaction IDs remained unchanged.
 - No second grant or ledger transaction was created.
 
+## Managed AI and conversation checkpoint
+
+Status: IMPLEMENTED; real cross-app E2E-03/E2E-04 blocked by missing synthetic guardian consent.
+
+Implemented:
+- Managed QualAI chat gateway fields preserve settlement and authoritative balance.
+- Learnova chat response records QualAI settled credits and remaining balance.
+- Conversation list/detail routes added with student ownership checks.
+- Legacy and QualAI managed modes remain mutually exclusive.
+- Production-inaccessible guardian fixture safety script added.
+
+Verified:
+- QualAI managed billing suite: 17 passed.
+- Learnova AI Tutor suite: 10 passed.
+- Learnova contract suite: 56 passed.
+- Learnova API lint/typecheck passed.
+- Learnova web tests: 30 passed; build passed.
+
+Actual HTTP diagnostic:
+- Student chat returned 403 with no consent.
+- Learnova database probe found zero guardian relationships and zero AI_TUTORING consent rows.
+- No live provider or AI charge was attempted.
+
+Remaining:
+- Create synthetic parent, relationship, guardian verification and AI_TUTORING consent through repository APIs.
+- Execute first managed chat with mock provider.
+- Execute continuation and unauthorized cross-student retrieval.
+

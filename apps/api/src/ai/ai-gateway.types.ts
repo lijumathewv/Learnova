@@ -24,6 +24,12 @@ export interface AiCompletionResult {
   model: string;
   finishReason: string | null;
   usage: AiTokenUsage | null;
+  billing?: {
+    charged: boolean;
+    settlementStatus: string | null;
+    settledCredits: number | null;
+    walletBalanceCredits: number | null;
+  } | null;
 }
 
 export interface OmniRouteChatResponse {

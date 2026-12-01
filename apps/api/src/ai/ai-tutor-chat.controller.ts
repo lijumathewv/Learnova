@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
+  Param,
   Post,
   Req,
   UseGuards,
@@ -55,6 +56,25 @@ export class AiTutorChatController {
   @ProtectedRoute("ai-tutor.qualai-status")
   qualaiStatus(@Req() request: AuthorizationRequest): Promise<unknown> {
     return this.qualaiProvisioning.status(request);
+  }
+
+  @Get("conversations")
+  @RequireRoles("STUDENT")
+  @RequirePermissions("student:ai:use")
+  @ProtectedRoute("ai-tutor.conversations.list")
+  conversations(@Req() request: AuthorizationRequest): Promise<unknown[]> {
+    return this.chatService.listConversations(request);
+  }
+
+  @Get("conversations/:conversationId")
+  @RequireRoles("STUDENT")
+  @RequirePermissions("student:ai:use")
+  @ProtectedRoute("ai-tutor.conversations.read")
+  conversation(
+    @Param("conversationId") conversationId: string,
+    @Req() request: AuthorizationRequest,
+  ): Promise<unknown> {
+    return this.chatService.getConversation(conversationId, request);
   }
 
   @Post("qualai-provision")

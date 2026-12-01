@@ -12,6 +12,8 @@ export default function AiTutorPage() {
   const [status, setStatus] = useState<ProvisioningStatus | null>(null);
   const [message, setMessage] = useState("");
   const [reply, setReply] = useState("");
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [credits, setCredits] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -50,6 +52,8 @@ export default function AiTutorPage() {
     }
     const body = await response.json();
     setReply(body.reply ?? "");
+    setConversationId(body.conversationId ?? null);
+    setCredits(body.credits?.creditsRemaining ?? null);
   }
 
   const completed = status?.status === "COMPLETED";
@@ -77,6 +81,8 @@ export default function AiTutorPage() {
           Send
         </Button>
         {reply && <p style={{ marginTop: 16 }}>{reply}</p>}
+        {conversationId && <p>Conversation: {conversationId}</p>}
+        {credits !== null && <p>Remaining credits: {credits}</p>}
         {error && <p style={{ color: "var(--color-error, #b00020)", marginTop: 12 }}>{error}</p>}
       </Card>
     </div>
