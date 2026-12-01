@@ -1342,3 +1342,33 @@ Root defect fixed:
 - Learnova completed mapping requires organization and wallet IDs.
 - Added additive `wallet_id` field and customer contract test coverage.
 
+## E2E-02 credit purchase checkpoint
+
+Status: BLOCKED at QualAI v2 signed allocation; no credit was granted.
+
+Completed independent work:
+- Added student credit read/purchase permissions.
+- Added server-side synthetic package retrieval tests.
+- Split QualAI API-key authentication from purchase bearer service authentication.
+- Added ALLOCATION_PENDING and reconciliation retry handling.
+- QualAI generic v2 purchase tests pass 2/2.
+- Learnova payment package tests pass 2/2.
+- Learnova API typecheck passes.
+
+Observed workflow:
+- INR package retrieved exactly at 1000 minor units.
+- Durable Learnova purchase initiated as PENDING.
+- Simulated payment confirmed and persisted as PAYMENT_VERIFIED.
+- Allocation attempt reached QualAI `/api/v2/credits/purchases`.
+- QualAI returned HTTP 401 for the signed purchase.
+- Learnova preserved the verified payment in RECONCILIATION_REQUIRED.
+- No wallet grant or ledger transaction was observed.
+
+Blocker classification:
+- Signed-purchase contract mismatch or test credential/configuration mismatch.
+- Requires direct validation of the 401 response and exact assertion claims.
+
+Security:
+- Exposed acceptance API keys and database passwords were rotated or revoked.
+- Remaining raw key/secret files are ignored and must not be committed.
+

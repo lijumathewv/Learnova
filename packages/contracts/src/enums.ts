@@ -194,6 +194,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     "student:learning:read:self",
     "student:learning:manage:self",
     "student:ai:use",
+    "student:credits:read",
+    "student:credits:purchase",
     "teacher:booking:create",
     /** Redeeming a parent's invitation is the student's own act. */
     "guardian:link:confirm",

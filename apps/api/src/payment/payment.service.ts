@@ -135,9 +135,11 @@ export class PaymentService {
 
     const baseUrl = process.env.QUALAI_BASE_URL?.trim();
     const apiKey = process.env.QUALAI_BILLING_SERVICE_API_KEY?.trim();
+    const serviceToken =
+      process.env.QUALAI_CREDIT_PURCHASE_SERVICE_TOKEN?.trim();
     const assertionSecret =
       process.env.QUALAI_PURCHASE_ASSERTION_SECRET?.trim();
-    if (!baseUrl || !apiKey || !assertionSecret) {
+    if (!baseUrl || !apiKey || !serviceToken || !assertionSecret) {
       await this.prisma.learnovaPaymentPurchase.update({
         where: { id: purchase.id },
         data: {
@@ -149,11 +151,18 @@ export class PaymentService {
         "QualAI payment allocation is temporarily unavailable.",
       );
     }
-    if (purchase.status !== "PAYMENT_VERIFIED") {
+    if (
+      purchase.status !== "PAYMENT_VERIFIED" &&
+      purchase.status !== "RECONCILIATION_REQUIRED"
+    ) {
       throw new Error("Payment has not been verified");
     }
 
     const qualaiPurchaseId = purchase.qualaiPurchaseId ?? randomUUID();
+    await this.prisma.learnovaPaymentPurchase.update({
+      where: { id: purchase.id },
+      data: { status: "ALLOCATION_PENDING", failureReason: null },
+    });
     const payload = {
       purchase_id: qualaiPurchaseId,
       organization_external_ref: mapping.externalRef,
@@ -198,7 +207,7 @@ export class PaymentService {
         method: "POST",
         headers: {
           "X-QualAI-Key": apiKey,
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${serviceToken}`,
           "X-Actor-Assertion": assertion,
           "Idempotency-Key":           `purchase:${qualaiPurchaseId}`,
           "Content-Type": "application/json",
