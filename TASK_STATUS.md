@@ -1322,3 +1322,23 @@ Remaining:
 - Real cross-application HTTP E2E scenarios 01-14 remain pending.
 - Live AI, payment gateway and commercial activation remain unapproved.
 
+## E2E-01 Student onboarding checkpoint
+
+Status: PASS in isolated real-HTTP cross-app execution.
+
+Evidence:
+- QualAI API: port 8112, local PostgreSQL 16 acceptance database.
+- Learnova API: port 4011, local PostgreSQL 16 acceptance database.
+- Student registration: 201, account PENDING_VERIFICATION.
+- Email verification: 200, account ACTIVE.
+- QualAI customer provisioning: HTTP 200 with a new organization and zero wallet.
+- Learnova mapping: status COMPLETED, organization and wallet IDs persisted.
+- Final organization external ref: opaque Learnova mapping reference.
+- Initial QualAI wallet balance: zero.
+- No provider, live payment or real student data was used.
+
+Root defect fixed:
+- QualAI customer wallet DTO omitted `wallet_id`.
+- Learnova completed mapping requires organization and wallet IDs.
+- Added additive `wallet_id` field and customer contract test coverage.
+
